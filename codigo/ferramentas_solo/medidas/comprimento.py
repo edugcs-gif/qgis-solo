@@ -95,6 +95,24 @@ def formatar(valor, decimais, virgula):
     return texto.replace(".", ",") if virgula else texto
 
 
+def ancora_area(geom, extent, visivel, tol):
+    """Onde vai o rótulo da área (SRC do mapa). Normal: o centroide. Com 'visivel': o centro da
+    parte do polígono que aparece na tela (o ponto mais longe das bordas, sempre dentro dele),
+    então o rótulo não some quando o centroide sai da tela nem cai fora de lote em L."""
+    if not visivel:
+        c = geom.centroid()
+        return None if c.isEmpty() else c.asPoint()
+    g = geom
+    if not extent.contains(g.boundingBox()):
+        if not g.isGeosValid():      # inválido: recortar daria erro do GEOS a cada redesenho
+            g = g.makeValid()
+        g = g.intersection(QgsGeometry.fromRect(extent))
+        if g.isEmpty():
+            return None
+    p = g.poleOfInaccessibility(tol)[0]
+    return None if p.isEmpty() else p.asPoint()
+
+
 class ComprimentoSegmentos:
     def __init__(self, iface, toolbar=None, menu=None):
         self.iface = iface
@@ -131,6 +149,7 @@ class ComprimentoSegmentos:
         self.always = self._get("always", False)
         self.ellipsoidal = self._get("ellipsoidal", False)
         self.comma = self._get("comma", True)
+        self.area_visivel = self._get("area_visivel", False)
         self.decimals = int(self.settings.value(KEY + "decimals", 2))
         self.font_size = float(self.settings.value(KEY + "font_size", 9.0))
 
@@ -199,6 +218,8 @@ class ComprimentoSegmentos:
                          True, self.ellipsoidal)
         self._add_action("Usar vírgula como separador decimal", self.on_comma,
                          True, self.comma)
+        self._add_action("Área na parte visível do polígono", self.on_area_visivel,
+                         True, self.area_visivel)
         self.menu.addSeparator()
         self._add_action("Casas decimais...", self.ask_decimals)
         self._add_action("Tamanho da fonte...", self.ask_font_size)
@@ -352,6 +373,11 @@ class ComprimentoSegmentos:
         self._set("comma", checked)
         self.canvas.refresh()
 
+    def on_area_visivel(self, checked):
+        self.area_visivel = checked
+        self._set("area_visivel", checked)
+        self.canvas.refresh()
+
     def ask_decimals(self):
         value, ok = QInputDialog.getInt(
             self.iface.mainWindow(), "Casas decimais",
@@ -496,13 +522,20 @@ class ComprimentoSegmentos:
                         else:
                             area_val = geom.area() * area_factor
 
-                        centroid = geom.centroid()
-                        if not centroid.isEmpty():
-                            c_pt = centroid.asPoint()
+                        if self.area_visivel:
+                            g_tela = QgsGeometry(geom)
                             try:
-                                mp_c = to_canvas.transform(c_pt)
+                                g_tela.transform(to_canvas)
+                            except Exception:
+                                pass
+                            mp_c = ancora_area(g_tela, extent, True, 2 * self.canvas.mapUnitsPerPixel())
+                        else:
+                            c_pt = ancora_area(geom, extent, False, 0)
+                            try:
+                                mp_c = to_canvas.transform(c_pt) if c_pt is not None else None
                             except Exception:
                                 mp_c = c_pt
+                        if mp_c is not None:
                             pix_c = m2p.transform(mp_c)
 
                             if -50 <= pix_c.x() <= cw + 50 and -50 <= pix_c.y() <= ch + 50:
