@@ -103,6 +103,18 @@ def intersecao_segmentos(a, b, c, d):
     return QgsPointXY(a.x() + t * rx, a.y() + t * ry)
 
 
+def pe_perpendicular(p, a, b):
+    """Pé da perpendicular de p sobre o segmento a-b (None se cair fora dele)."""
+    sx, sy = b.x() - a.x(), b.y() - a.y()
+    L2 = sx * sx + sy * sy
+    if L2 < EPS:
+        return None
+    t = ((p.x() - a.x()) * sx + (p.y() - a.y()) * sy) / L2
+    if t < -1e-9 or t > 1 + 1e-9:
+        return None
+    return QgsPointXY(a.x() + t * sx, a.y() + t * sy)
+
+
 def dist_ponto_segmento(p, a, b):
     sx, sy = b.x() - a.x(), b.y() - a.y()
     L2 = sx * sx + sy * sy

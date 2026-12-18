@@ -2,7 +2,7 @@
 """Ferramentas de mapa: Mover vértice com guias (extend) e Desenhar com guias 90°/45°."""
 import math
 
-from qgis.PyQt.QtCore import Qt, QPoint
+from qgis.PyQt.QtCore import Qt, QPoint, QTimer
 from qgis.PyQt.QtGui import QColor
 from qgis.PyQt.QtWidgets import QApplication, QToolTip
 from qgis.core import (
@@ -10,17 +10,21 @@ from qgis.core import (
     QgsExpression, QgsExpressionContext, QgsExpressionContextUtils, QgsRectangle, QgsSettings,
     QgsUnitTypes, QgsVectorLayer, QgsVectorLayerUtils, QgsVertexId, QgsWkbTypes,
 )
-from qgis.gui import QgsAttributeEditorContext, QgsMapTool, QgsRubberBand, QgsVertexMarker
+from qgis.gui import QgsAttributeEditorContext, QgsMapMouseEvent, QgsMapTool, QgsRubberBand, QgsVertexMarker
 
-from .compat import (FORM_PADRAO, FORM_SUPRIMIR, LINHA, MODO_ADICIONAR, NIVEL_AVISO,
+from .aderencias import Aderencias
+from .compat import (EV_MOVER, EV_TECLA, FORM_PADRAO, FORM_SUPRIMIR, LINHA, MODO_ADICIONAR, NIVEL_AVISO,
                      NIVEL_INFO, POLIGONO, PONTO, RB_CAIXA, RB_CIRCULO, VM, QtC, pos_evento)
 from .guias import (dist_ponto_segmento, guias_angulares, intersecao, intersecao_segmento,
-                    intersecao_segmentos, nova_guia)
+                    intersecao_segmentos, nova_guia, pe_perpendicular)
 from ..medidas.ao_vivo import aneis_da_geometria
 
 TOL_PX = 12            # tolerância de captura das guias (pixels)
 SOLTA_PRE_PX = 10      # mexer o mouse mais que isso solta o vértice pré-selecionado (pixels)
 MOSTRAR_FRACAS_PX = 70  # guias secundárias só aparecem com o cursor a menos disso (pixels)
+AQUISICAO_MS = 500     # tempo parado sobre um lado para pegá-lo (extensão / paralelo), como no AutoCAD
+MAX_ADQUIRIDOS = 3     # lados pegos ao mesmo tempo (o mais antigo sai)
+TAB_PX = 3             # o Tab vale enquanto o cursor não andar mais que isso (pixels)
 
 
 
@@ -35,7 +39,7 @@ def _mesmo_pt(a, b):
 class _BaseGuias(QgsMapTool):
     """Base comum: rubber bands, resolução do snap nas guias, teclas."""
 
-    def __init__(self, iface, acao, medidas=None, intervalo=None, meio=None):
+    def __init__(self, iface, acao, medidas=None, intervalo=None, meio=None, aderencias=None):
         self.iface = iface
         canvas = iface.mapCanvas()
         super().__init__(canvas)
@@ -44,11 +48,23 @@ class _BaseGuias(QgsMapTool):
         self.medidas = medidas      # MedidasAoVivo (comprimento/área enquanto desenha)
         self.intervalo = intervalo  # IntervaloDistancia (aderência por passo de distância)
         self.meio = meio            # AderenciaMeio (ponto médio dos lados)
+        self.ader = aderencias if aderencias is not None else Aderencias(iface, meio)   # estilo AutoCAD
         self._ult_pt = None         # último ponto resolvido do cursor
-        self.guias_ligadas = True
-        self.mostrar_45 = True
-        self.intersec_camadas = True
+        self._ult_pos = None        # última posição do mouse (pixels), para redesenhar sem mexer o mouse
         self._tip = None
+        self._tab_info = ""
+        # Tab: alterna entre os pontos sob o cursor (vale enquanto o cursor não andar)
+        self._tab = 0
+        self._tab_p = None
+        # lados "pegos" parando o mouse sobre eles: viram guias de extensão e de paralelo
+        self.adquiridos = []        # [(a, b, nome da camada)] no SRC do mapa
+        self._seg_espera = None
+        self._p_espera = None
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(AQUISICAO_MS)
+        self._timer.timeout.connect(self._adquirir)
+        self.rb_adq = self._rb(LINHA, QColor(0, 170, 60, 230), 3, QtC.SolidLine)
 
         self.rb_forte = self._rb(LINHA, QColor(255, 130, 0, 220), 1, QtC.DashLine)
         self.rb_fraca = self._rb(LINHA, QColor(110, 110, 110, 170), 1, QtC.DotLine)
@@ -70,7 +86,32 @@ class _BaseGuias(QgsMapTool):
         return rb
 
     def _itens(self):
-        return [self.rb_forte, self.rb_fraca, self.rb_ativa, self.rb_prev, self.marcador]
+        return [self.rb_forte, self.rb_fraca, self.rb_ativa, self.rb_prev, self.marcador, self.rb_adq]
+
+    # ---------- liga/desliga (janela de aderências; teclas G, 4 e I) ----------
+    @property
+    def guias_ligadas(self):
+        return self.ader.ligada("guias")
+
+    @guias_ligadas.setter
+    def guias_ligadas(self, valor):
+        self.ader.definir("guias", valor)
+
+    @property
+    def mostrar_45(self):
+        return self.ader.ligada("g45")
+
+    @mostrar_45.setter
+    def mostrar_45(self, valor):
+        self.ader.definir("g45", valor)
+
+    @property
+    def intersec_camadas(self):
+        return self.ader.ligada("intersecao")
+
+    @intersec_camadas.setter
+    def intersec_camadas(self, valor):
+        self.ader.definir("intersecao", valor)
 
     def limpar_visual(self):
         for rb in (self.rb_forte, self.rb_fraca, self.rb_ativa):
@@ -146,7 +187,97 @@ class _BaseGuias(QgsMapTool):
 
     # ---------- bordas das camadas visíveis perto do cursor ----------
     def _meio_ligado(self):
-        return self.meio is not None and self.meio.ligado
+        return self.meio is not None and self.ader.ligada("meio")
+
+    # ---------- lados pegos (extensão e paralelo) ----------
+    def _aquisicao_permitida(self):
+        return True
+
+    def _agendar_aquisicao(self, seg, p):
+        """Parar o mouse AQUISICAO_MS sobre um lado pega (ou solta) o lado."""
+        if seg is None or not self._aquisicao_permitida():
+            self._seg_espera = None
+            self._timer.stop()
+            return
+        parado = (self._p_espera is not None and
+                  _dist(p, self._p_espera) <= 2 * self.canvas().mapUnitsPerPixel())
+        if not parado:          # o mouse andou: recomeça a contar
+            self._seg_espera, self._p_espera = seg, QgsPointXY(p)
+            self._timer.start()
+
+    def _adquirir(self):
+        seg = self._seg_espera
+        self._seg_espera = None
+        if seg is None:
+            return
+        for i, (a, b, _n) in enumerate(self.adquiridos):
+            if _mesmo_pt(a, seg[0]) and _mesmo_pt(b, seg[1]):
+                del self.adquiridos[i]
+                self._status("Lado solto (%s)" % seg[2])
+                break
+        else:
+            self.adquiridos = (self.adquiridos + [seg])[-MAX_ADQUIRIDOS:]
+            self._status("Lado pego (%s): extensão e paralelo. Pare de novo sobre ele para soltar." % seg[2])
+        self._desenhar_adquiridos()
+        self._refrescar()
+
+    def _desenhar_adquiridos(self):
+        self.rb_adq.reset(LINHA)
+        for i, (a, b, _n) in enumerate(self.adquiridos):
+            self.rb_adq.addPoint(a, False, i)
+            self.rb_adq.addPoint(b, True, i)
+
+    def _limpar_adquiridos(self):
+        self.adquiridos = []
+        self._seg_espera = self._p_espera = None
+        self._timer.stop()
+        self.rb_adq.reset(LINHA)
+
+    def com_adquiridas(self, guias, refs):
+        """Guias da ferramenta + as dos lados pegos: extensão (prolongamento do lado) e
+        paralela (pelo ponto de referência: último ponto desenhado / vizinhos do vértice)."""
+        extra = []
+        for a, b, nome in self.adquiridos:
+            dx, dy = b.x() - a.x(), b.y() - a.y()
+            if self.ader.ligada("extensao"):
+                extra.append(nova_guia(a, dx, dy, "Extensão (%s)" % nome))
+            if self.ader.ligada("paralelo"):
+                extra += [nova_guia(r, dx, dy, "Paralela (%s)" % nome) for r in refs]
+        tol = self._tol() * 0.01
+        out = list(guias)
+        for g in extra:
+            if g is not None and not any(g.mesma_linha(h, tol) for h in out):
+                out.append(g)
+        return out
+
+    # ---------- Tab e redesenho ----------
+    def _refrescar(self):
+        """Refaz o cursor na última posição (depois do Tab, de pegar um lado, do F3...)."""
+        if self._ult_pos is None or self.canvas().mapTool() is not self:
+            return
+        self.canvasMoveEvent(QgsMapMouseEvent(self.canvas(), EV_MOVER, self._ult_pos,
+                                              QtC.NoButton, QtC.NoButton, QtC.NoModifier))
+
+    def _tab_proximo(self):
+        if self._ult_pt is None and self._ult_pos is None:
+            return
+        self._tab += 1
+        self._tab_p = self.toMapCoordinates(self._ult_pos) if self._ult_pos is not None else self._ult_pt
+        self._refrescar()
+
+    def activate(self):
+        super().activate()
+        self.canvas().installEventFilter(self)   # o Tab mudaria o foco antes de chegar à ferramenta
+
+    def eventFilter(self, obj, ev):
+        try:
+            if (ev.type() == EV_TECLA and ev.key() == QtC.Key_Tab and
+                    not ev.modifiers() & (QtC.ControlModifier | QtC.AltModifier)):
+                self._tab_proximo()
+                return True
+        except Exception:
+            pass
+        return False
 
     def segmentos_proximos(self, p, tol, ignorar_seg=None, sempre=False):
         """Segmentos (a, b, nome_camada, ponto_médio) de todas as camadas de linha/polígono
@@ -199,63 +330,79 @@ class _BaseGuias(QgsMapTool):
         return [g.asPolyline()]
 
     # ---------- núcleo: onde o ponto "gruda" ----------
-    def resolver(self, p, guias, pontos_extra=(), ignorar_match=None, ignorar_seg=None, evitar=None):
+    def resolver(self, p, guias, pontos_extra=(), ignorar_match=None, ignorar_seg=None, evitar=None, refs=()):
         """Retorna (ponto, rótulo, guias_ativas).
 
-        Prioridade: vértice do snap do QGIS > vértice das camadas visíveis (com I ligado) >
-        meio do lado, interseções (guia x guia, guia x
-        borda de qualquer camada visível, borda x borda entre camadas) e pontos extras, o mais
-        perto do cursor > projeção numa guia > snap em segmento do QGIS > livre.
-        Segure SHIFT para desenhar livre.
+        Junta os pontos em que o cursor pode grudar (só as aderências ligadas) e fica com o
+        primeiro, nesta prioridade: vértice > meio do lado, interseções (guia x guia, guia x
+        borda, borda x borda, interseção aparente), perpendicular e pontos extras, o mais perto
+        do cursor (num empate, na ordem em que entram) > guia mais perto > borda > livre.
+        Tab escolhe o próximo da lista. `refs`: de onde saem a perpendicular e a paralela
+        (último ponto desenhado / vizinhos do vértice). Segure SHIFT para desenhar livre.
         """
+        self._tab_info = ""
         if QApplication.keyboardModifiers() & QtC.ShiftModifier:
+            self._agendar_aquisicao(None, p)
             return p, "", []
+        ad = self.ader
         tol = self._tol()
+        cands = []   # (prioridade, distância, ordem, ponto, rótulo, guias)
 
-        m = self.canvas().snappingUtils().snapToMap(p)
-        if m.isValid() and ignorar_match and ignorar_match(m):
-            m = None
-        if m is not None and m.isValid() and m.hasVertex():
-            return QgsPointXY(m.point()), "Vértice", []
-
-        melhor = [None]
-
-        def considerar(pt, rotulo, gs):
+        def add(prio, pt, rot, gs, sem_tol=False):
             if pt is None:
                 return
             d = _dist(pt, p)
-            if d <= tol and (melhor[0] is None or d < melhor[0][0] - 1e-9 * max(1.0, tol)):
-                melhor[0] = (d, pt, rotulo, gs)
+            if sem_tol or d <= tol:
+                cands.append((prio, d, len(cands), pt, rot, gs))
 
-        # pontos extras e meio do lado primeiro: num empate (mesmo ponto) fica o nome deles
-        for pt, rot in pontos_extra:
-            considerar(pt, rot, [])
+        m = None
+        if ad.geral:
+            m = self.canvas().snappingUtils().snapToMap(p)
+            if not m.isValid() or (ignorar_match and ignorar_match(m)):
+                m = None
+        vertice = ad.ligada("vertice")
+        if m is not None and m.hasVertex():
+            if vertice:
+                add(0, QgsPointXY(m.point()), "Vértice", [], sem_tol=True)
+            m = None
         meio = self._meio_ligado()
-        proximos = self.segmentos_proximos(p, tol, ignorar_seg, sempre=meio)
-        # vértice das camadas visíveis: vale mesmo com a aderência do QGIS desligada ou só na camada
-        # ativa, e ganha das interseções da guia com a borda que caem a centímetros dele
-        if self.intersec_camadas:
-            vs = [q for a, b, _n, _pm in proximos for q in (a, b)
-                  if _dist(q, p) <= tol and not (evitar is not None and _dist(q, evitar) < 1e-9)]
-            if vs:
-                return min(vs, key=lambda q: _dist(q, p)), "Vértice", []
-        # meio do lado (ponto médio de cada face das camadas visíveis)
+        objetos = [k for k in ("vertice", "intersecao", "borda", "perpendicular", "extensao", "paralelo")
+                   if ad.ligada(k)]
+        proximos = self.segmentos_proximos(p, tol, ignorar_seg, sempre=True) if (objetos or meio) else []
+        borda_qgis = []
+        if m is not None and m.hasEdge():
+            a, b = m.edgePoints()
+            borda_qgis = [(QgsPointXY(a), QgsPointXY(b), m.layer().name() if m.layer() else "borda")]
+        lados = [(a, b, nome) for a, b, nome, _pm in proximos]
+
+        # vértice das camadas visíveis: vale mesmo com a aderência do QGIS desligada ou só na
+        # camada ativa, e ganha das interseções da guia com a borda que caem a centímetros dele
+        if vertice:
+            for a, b, _n in lados:
+                for q in (a, b):
+                    if not (evitar is not None and _dist(q, evitar) < 1e-9):
+                        add(0, q, "Vértice", [])
+        # pontos extras e meio do lado primeiro: num empate (mesmo ponto) fica o nome deles
+        if ad.geral:
+            for pt, rot in pontos_extra:
+                add(1, pt, rot, [])
         if meio:
             for _a, _b, nome, pm in proximos:
-                considerar(pm, "Meio do lado (%s)" % nome, [])
-        # guia x guia
+                add(1, pm, "Meio do lado (%s)" % nome, [])
+        # guia x guia (inclui a interseção aparente: prolongamento x prolongamento)
         for i in range(len(guias)):
             for j in range(i + 1, len(guias)):
                 g1, g2 = guias[i], guias[j]
-                considerar(intersecao(g1, g2), "%s × %s" % (g1.rotulo, g2.rotulo), [g1, g2])
-        segs = [(a, b, nome) for a, b, nome, _pm in proximos] if self.intersec_camadas else []
-        if m is not None and m.isValid() and m.hasEdge():
-            a, b = m.edgePoints()
-            segs.append((QgsPointXY(a), QgsPointXY(b), m.layer().name() if m.layer() else "borda"))
+                if g1.rotulo.startswith("Extensão (") and g2.rotulo.startswith("Extensão ("):
+                    rot = "Interseção aparente (%s × %s)" % (g1.rotulo[10:-1], g2.rotulo[10:-1])
+                else:
+                    rot = "%s × %s" % (g1.rotulo, g2.rotulo)
+                add(1, intersecao(g1, g2), rot, [g1, g2])
+        segs = (lados if ad.ligada("intersecao") else []) + borda_qgis
         # guia x borda (extend até a borda de qualquer camada)
         for g in guias:
             for a, b, nome in segs:
-                considerar(intersecao_segmento(g, a, b), "%s × %s" % (g.rotulo, nome), [g])
+                add(1, intersecao_segmento(g, a, b), "%s × %s" % (g.rotulo, nome), [g])
         # borda x borda (interseção entre camadas / feições)
         for i in range(len(segs)):
             a, b, n1 = segs[i]
@@ -267,22 +414,49 @@ class _BaseGuias(QgsMapTool):
                 # cruzamento no próprio vértice comum de dois lados vizinhos não conta
                 if min(_dist(x, a), _dist(x, b)) < 1e-9 and min(_dist(x, c), _dist(x, d)) < 1e-9:
                     continue
-                considerar(x, "Interseção %s × %s" % (n1, n2), [])
-        if melhor[0]:
-            _, pt, rot, gs = melhor[0]
-            return pt, rot, gs
-
-        proj = None
+                add(1, x, "Interseção %s × %s" % (n1, n2), [])
+        # perpendicular: o lado que sai da referência cai em 90° sobre a borda
+        if ad.ligada("perpendicular"):
+            for r in refs:
+                for a, b, nome in lados + borda_qgis:
+                    q = pe_perpendicular(r, a, b)
+                    if q is not None and _dist(q, r) > 1e-9:
+                        add(1, q, "Perpendicular (%s)" % nome, [])
+        # deslizando numa guia
         for g in guias:
             q, d = g.projetar(p)
-            if d <= tol and (proj is None or d < proj[0]):
-                proj = (d, q, g)
-        if proj:
-            return proj[1], proj[2].rotulo, [proj[2]]
+            if d <= tol:
+                add(2, q, g.rotulo, [g])
+        # borda (ponto mais próximo)
+        if ad.ligada("borda"):
+            for a, b, _n in borda_qgis:
+                add(3, QgsPointXY(m.point()), "Borda", [], sem_tol=True)
+            for a, b, _n in lados:
+                q = pe_perpendicular(p, a, b) or min((a, b), key=lambda v: _dist(v, p))
+                add(3, q, "Borda", [])
 
-        if m is not None and m.isValid():
-            return QgsPointXY(m.point()), "Borda", []
-        return p, "", []
+        # lado mais perto do cursor: parar o mouse sobre ele pega o lado (extensão / paralelo)
+        seg = None
+        if lados and (ad.ligada("extensao") or ad.ligada("paralelo")):
+            seg = min(lados, key=lambda s: dist_ponto_segmento(p, s[0], s[1]))
+        self._agendar_aquisicao(seg, p)
+
+        cands.sort(key=lambda c: (c[0], c[1], c[2]))
+        unicos = []
+        for c in cands:
+            if not any(_dist(c[3], u[3]) < 1e-9 for u in unicos):
+                unicos.append(c)
+        if not unicos:
+            self._tab = 0
+            return p, "", []
+        i = 0
+        if self._tab and self._tab_p is not None and _dist(p, self._tab_p) <= TAB_PX * self.canvas().mapUnitsPerPixel():
+            i = self._tab % len(unicos)
+            self._tab_info = "Tab %d de %d" % (i + 1, len(unicos))
+        else:
+            self._tab = 0
+        _prio, _d, _o, pt, rot, gs = unicos[i]
+        return pt, rot, gs
 
     def mostrar_ponto(self, pt, rotulo, pos):
         if rotulo:
@@ -290,7 +464,9 @@ class _BaseGuias(QgsMapTool):
                 self.marcador.setIconType(VM.ICON_BOX)
             elif rotulo.startswith("Meio"):
                 self.marcador.setIconType(VM.ICON_TRIANGLE)
-            elif "×" in rotulo or rotulo.startswith("Ponto"):
+            elif rotulo.startswith("Perpendicular"):
+                self.marcador.setIconType(VM.ICON_RHOMBUS)
+            elif "×" in rotulo or rotulo.startswith("Ponto") or rotulo.startswith("Interseção"):
                 self.marcador.setIconType(VM.ICON_X)
             else:
                 self.marcador.setIconType(VM.ICON_CIRCLE)
@@ -298,7 +474,8 @@ class _BaseGuias(QgsMapTool):
             self.marcador.show()
         else:
             self.marcador.hide()
-        self._mostrar_tip(rotulo, pos)
+        self._mostrar_tip("%s  [%s · Tab: próximo]" % (rotulo, self._tab_info) if rotulo and self._tab_info
+                          else rotulo, pos)
 
     # ---------- camada ----------
     TIPOS = (LINHA, POLIGONO)               # tipos de camada que a ferramenta edita
@@ -320,6 +497,12 @@ class _BaseGuias(QgsMapTool):
     # ---------- teclas comuns ----------
     def tecla_comum(self, e):
         k = e.key()
+        if k == QtC.Key_F3:
+            self.ader.alternar_geral()
+            return True
+        if k == QtC.Key_Tab:
+            self._tab_proximo()
+            return True
         if k == QtC.Key_G:
             self.guias_ligadas = not self.guias_ligadas
             self._status("Guias %s" % ("LIGADAS" if self.guias_ligadas else "DESLIGADAS"))
@@ -410,9 +593,11 @@ class _BaseGuias(QgsMapTool):
 
     def deactivate(self):
         self.cancelar()
+        self.canvas().removeEventFilter(self)
         super().deactivate()
 
     def cancelar(self):
+        self._limpar_adquiridos()
         self.limpar_visual()
 
     def isEditTool(self):
@@ -428,8 +613,8 @@ class FerramentaMoverVertice(_BaseGuias):
     TIPOS = (PONTO, LINHA, POLIGONO)
     NOME_TIPOS = "ponto, linha ou polígono"
 
-    def __init__(self, iface, acao, medidas=None, intervalo=None, meio=None):
-        super().__init__(iface, acao, medidas, intervalo, meio)
+    def __init__(self, iface, acao, medidas=None, intervalo=None, meio=None, aderencias=None):
+        super().__init__(iface, acao, medidas, intervalo, meio, aderencias)
         # linha tracejada da posição original até o cursor (deslocamento de ponto)
         self.rb_desloc = self._rb(LINHA, QColor(200, 0, 170, 200), 1, QtC.DashLine)
         self.sel = None          # dict com a edição em andamento
@@ -459,7 +644,8 @@ class FerramentaMoverVertice(_BaseGuias):
         self._status("Mover vértice/ponto com guias: clique num vértice ou ponto para mover ou num lado para CRIAR vértice (+) · "
                      "Delete apaga · "
                      "Esc/botão direito cancela · SHIFT livre · G guias · 4 45° · I interseção c/ camadas · "
-                     "M medidas · D intervalo · P meio do lado · ↑↓ troca a feição sobreposta")
+                     "M medidas · D intervalo · P meio do lado · ↑↓ troca a feição sobreposta · "
+                     "F3 aderências · Tab próximo ponto · parar sobre um lado pega extensão/paralelo")
         self.fid_pref = None
         self._nomes = {}
 
@@ -723,19 +909,26 @@ class FerramentaMoverVertice(_BaseGuias):
                 self.pre = None
             lyr = self.camada_editavel(avisar=False)
             self._hover_lyr = lyr
-            self._hover_pos = pos_evento(e)
+            self._hover_pos = self._ult_pos = pos_evento(e)
             self._definir_candidatos(lyr, p)
             self._mostrar_hover()
             return
-        pt, rot, ativas = self._resolver_sel(p)
+        self._ult_pos = pos_evento(e)
+        guias = self.com_adquiridas(self.sel["guias"], self.sel["refs"])
+        pt, rot, ativas = self._resolver_sel(p, guias)
         g2 = self._previa(pt)
-        self.desenhar_guias(self.sel["guias"], ativas, pt)
+        self.desenhar_guias(guias, ativas, pt)
         self.mostrar_ponto(pt, rot, pos_evento(e))
         self._medir(g2, pt)
 
-    def _resolver_sel(self, p):
+    def _aquisicao_permitida(self):
+        return self.sel is not None        # só enquanto move um vértice
+
+    def _resolver_sel(self, p, guias=None):
         s = self.sel
         orig = s["orig"]
+        if guias is None:
+            guias = self.com_adquiridas(s["guias"], s["refs"])
 
         def ignorar(m):
             # não grudar no próprio vértice que está sendo movido nem nas arestas dele
@@ -752,11 +945,13 @@ class FerramentaMoverVertice(_BaseGuias):
                     (_dist(a, orig) < 1e-9 or _dist(b, orig) < 1e-9))
 
         extras = s.get("meios_orig", []) if self._meio_ligado() else []
-        pt, rot, ativas = self.resolver(p, s["guias"], extras, ignorar_match=ignorar, ignorar_seg=ignorar_seg,
-                                        evitar=orig)
+        pt, rot, ativas = self.resolver(p, guias, extras, ignorar_match=ignorar, ignorar_seg=ignorar_seg,
+                                        evitar=orig, refs=s["refs"])
         if self._pode_passo(rot, ativas):
-            # na guia: o lado daquela guia (a guia nasce no vértice vizinho); livre: o lado anterior
-            ancora, guia = (ativas[0].o, ativas[0]) if ativas else (s["ancora"], None)
+            # na guia que nasce num vértice vizinho: o lado daquela guia; senão: o lado anterior
+            nasce_viz = ativas and any(_mesmo_pt(ativas[0].o, r) for r in s["refs"])
+            ancora = ativas[0].o if nasce_viz else s["ancora"]
+            guia = ativas[0] if ativas else None
             ajustado = self._passo(ancora, pt, guia, s["lyr"])
             if ajustado is not None:
                 pt, rot = ajustado, self._rotulo_passo(rot)
@@ -831,12 +1026,13 @@ class FerramentaMoverVertice(_BaseGuias):
             # âncora do intervalo quando o vértice anda livre: vizinho anterior (ou o próximo);
             # num ponto, a própria posição original (o passo vale para o deslocamento)
             ancora = vm
+            refs = []    # vizinhos do vértice: de onde saem a perpendicular e a paralela
             if lyr.geometryType() != PONTO:
                 ant, prox = geom.adjacentVertices(idx)
-                viz = ant if ant >= 0 else prox
-                if viz >= 0:
-                    ancora = self.toMapCoordinates(lyr, QgsPointXY(geom.vertexAt(viz)))
-            self.sel = dict(lyr=lyr, fid=fid, idx=idx, geom=geom, orig=vm, guias=guias, novo=novo,
+                refs = [self.toMapCoordinates(lyr, QgsPointXY(geom.vertexAt(n))) for n in (ant, prox) if n >= 0]
+                if refs:
+                    ancora = refs[0]
+            self.sel = dict(lyr=lyr, fid=fid, idx=idx, geom=geom, orig=vm, guias=guias, novo=novo, refs=refs,
                             ancora=ancora, meios_orig=self._meios_originais(lyr, geom, idx, novo))
             self._mostrar_marcas_meio()
             self._apagar_destaque()
@@ -881,6 +1077,7 @@ class FerramentaMoverVertice(_BaseGuias):
         self.cancelar()
 
     def cancelar(self):
+        self._limpar_adquiridos()
         self.sel = None
         self.pegou_no_press = False
         self.pre = None
@@ -1010,8 +1207,8 @@ class FerramentaDesenhar(_BaseGuias):
     """Desenha linha/polígono novo com guias de continuação, 90° e 45°
     em relação ao último lado (e ao primeiro lado, para fechar polígonos)."""
 
-    def __init__(self, iface, acao, medidas=None, intervalo=None, meio=None):
-        super().__init__(iface, acao, medidas, intervalo, meio)
+    def __init__(self, iface, acao, medidas=None, intervalo=None, meio=None, aderencias=None):
+        super().__init__(iface, acao, medidas, intervalo, meio, aderencias)
         self.pts = []
         self.ref = (1.0, 0.0)
         self.tipo = LINHA
@@ -1020,7 +1217,8 @@ class FerramentaDesenhar(_BaseGuias):
         super().activate()
         self._status("Desenhar com guias: clique esquerdo adiciona · direito/Enter finaliza · "
                      "Backspace desfaz ponto · Esc cancela · SHIFT livre · G guias · 4 45° · I interseção c/ camadas · "
-                     "M medidas · D intervalo · P meio do lado")
+                     "M medidas · D intervalo · P meio do lado · F3 aderências · Tab próximo ponto · "
+                     "parar sobre um lado pega extensão/paralelo")
 
     def _guias(self):
         if not self.pts:
@@ -1050,9 +1248,15 @@ class FerramentaDesenhar(_BaseGuias):
                 ex.append((QgsPointXY((a.x() + b.x()) / 2, (a.y() + b.y()) / 2), "Meio do lado (desenho)"))
         return ex
 
+    def _refs(self):
+        return [self.pts[-1]] if self.pts else []
+
+    def _guias_todas(self):
+        return self.com_adquiridas(self._guias(), self._refs())
+
     def _resolver_desenho(self, p, guias):
         """Ponto do cursor com guias e, se ligado, o intervalo de distância a partir do último ponto."""
-        pt, rot, ativas = self.resolver(p, guias, self._extras())
+        pt, rot, ativas = self.resolver(p, guias, self._extras(), refs=self._refs())
         if self.pts and self._pode_passo(rot, ativas):
             ajustado = self._passo(self.pts[-1], pt, ativas[0] if ativas else None,
                                    self.camada_editavel(avisar=False))
@@ -1062,11 +1266,13 @@ class FerramentaDesenhar(_BaseGuias):
 
     def canvasMoveEvent(self, e):
         p = e.mapPoint()
+        self._ult_pos = pos_evento(e)
+        guias = self._guias_todas()
         if not self.pts:
-            pt, rot, _ = self.resolver(p, [])
+            pt, rot, ativas = self.resolver(p, guias)
+            self.desenhar_guias(guias, ativas, pt)
             self.mostrar_ponto(pt, rot, pos_evento(e))
             return
-        guias = self._guias()
         pt, rot, ativas = self._resolver_desenho(p, guias)
         self._previa(pt)
         self.desenhar_guias(guias, ativas, pt)
@@ -1129,9 +1335,9 @@ class FerramentaDesenhar(_BaseGuias):
                 a, b = m.edgePoints()
                 if _dist(QgsPointXY(a), QgsPointXY(b)) > 0:
                     self.ref = (b.x() - a.x(), b.y() - a.y())
-            pt, _r, _a = self.resolver(e.mapPoint(), [])
+            pt, _r, _a = self.resolver(e.mapPoint(), self._guias_todas())
         else:
-            pt, _r, _a = self._resolver_desenho(e.mapPoint(), self._guias())
+            pt, _r, _a = self._resolver_desenho(e.mapPoint(), self._guias_todas())
         if self.tipo == POLIGONO and len(self.pts) >= 3 and _dist(pt, self.pts[0]) < 1e-9:
             self._finalizar()   # clicou no ponto inicial: fecha
             return
@@ -1148,7 +1354,7 @@ class FerramentaDesenhar(_BaseGuias):
             if self.pts:
                 self.pts.pop()
                 self._previa()
-                self.desenhar_guias(self._guias(), [], None)
+                self.desenhar_guias(self._guias_todas(), [], None)
                 self._medir(None)
         elif k in (QtC.Key_Return, QtC.Key_Enter):
             self._finalizar()
@@ -1160,6 +1366,7 @@ class FerramentaDesenhar(_BaseGuias):
         e.ignore()      # no QGIS, "ignorar" quer dizer que a ferramenta usou a tecla
 
     def cancelar(self):
+        self._limpar_adquiridos()
         self.pts = []
         self.limpar_visual()
 

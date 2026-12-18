@@ -24,6 +24,7 @@ from .filetes.plugin import RemoverFiletes
 from .guias.compat import NIVEL_AVISO
 from .guias.ferramentas import FerramentaDesenhar, FerramentaMoverVertice
 from .guias.intervalo import IntervaloDistancia
+from .guias.aderencias import Aderencias
 from .guias.meio import AderenciaMeio
 from .medidas.ao_vivo import MedidasAoVivo
 from .medidas.comprimento import ComprimentoSegmentos
@@ -68,6 +69,7 @@ class FerramentasSolo:
         self.medidas = None
         self.intervalo = None
         self.meio = None
+        self.aderencias = None
         self.extras = {}
         self.provedor = None
         self.acoes = []
@@ -110,6 +112,7 @@ class FerramentasSolo:
         self.medidas = MedidasAoVivo(self.iface, self.comprimento)
         self.intervalo = IntervaloDistancia(self.iface, self.comprimento)
         self.meio = AderenciaMeio(self.iface)
+        self.aderencias = Aderencias(self.iface, self.meio)
 
         # Guias CAD (mover/criar/apagar vértice e desenhar), com medidas ao vivo
         defs = [
@@ -122,7 +125,8 @@ class FerramentasSolo:
                            self.iface.mainWindow())
             acao.setObjectName(nome)
             acao.setCheckable(True)
-            ferramenta = Classe(self.iface, acao, self.medidas, self.intervalo, self.meio)
+            ferramenta = Classe(self.iface, acao, self.medidas, self.intervalo, self.meio, self.aderencias)
+            self.aderencias.ao_mudar.append(ferramenta._refrescar)
             acao.triggered.connect(lambda _c=False, f=ferramenta: self.iface.mapCanvas().setMapTool(f))
             self.toolbar.addAction(acao)
             self.iface.addPluginToVectorMenu(MENU, acao)
@@ -145,6 +149,13 @@ class FerramentasSolo:
         acao_meio = self.meio.criar_acao(self.iface.mainWindow())
         self.toolbar.addAction(acao_meio)
         self.iface.addPluginToVectorMenu(MENU, acao_meio)
+
+        # Aderências estilo AutoCAD: clique (ou F3) liga/desliga todas, seta abre a janela
+        acao_ader = self.aderencias.criar_acao(self.iface.mainWindow())
+        self.toolbar.addAction(acao_ader)
+        self.aderencias.configurar_botao(self.toolbar)
+        self.iface.addPluginToVectorMenu(MENU, acao_ader)
+        self.iface.addPluginToVectorMenu(MENU, self.aderencias.menu.menuAction())
         self.toolbar.addSeparator()
 
         # Comprimento e Área (rótulos fixos das camadas em edição)
@@ -248,6 +259,13 @@ class FerramentasSolo:
                 self.iface.removePluginVectorMenu(MENU, self.intervalo.menu.menuAction())
             self.intervalo.remover()
             self.intervalo = None
+        if self.aderencias:
+            if self.aderencias.acao is not None:
+                self.iface.removePluginVectorMenu(MENU, self.aderencias.acao)
+            if self.aderencias.menu is not None:
+                self.iface.removePluginVectorMenu(MENU, self.aderencias.menu.menuAction())
+            self.aderencias.remover()
+            self.aderencias = None
         if self.meio:
             if self.meio.acao is not None:
                 self.iface.removePluginVectorMenu(MENU, self.meio.acao)

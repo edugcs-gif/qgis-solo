@@ -28,7 +28,9 @@ for _nome, _esc in [
     ("ShiftModifier", "KeyboardModifier"), ("Key_4", "Key"), ("Key_Backspace", "Key"),
     ("Key_Delete", "Key"), ("Key_Enter", "Key"), ("Key_Escape", "Key"), ("Key_G", "Key"),
     ("Key_D", "Key"), ("Key_I", "Key"), ("Key_M", "Key"), ("Key_P", "Key"), ("Key_Return", "Key"),
-    ("Key_Up", "Key"), ("Key_Down", "Key"),
+    ("Key_Up", "Key"), ("Key_Down", "Key"), ("Key_Tab", "Key"), ("Key_F3", "Key"),
+    ("NoButton", "MouseButton"), ("NoModifier", "KeyboardModifier"),
+    ("ControlModifier", "KeyboardModifier"), ("AltModifier", "KeyboardModifier"),
     ("RoundJoin", "PenJoinStyle"), ("AlignLeft", "AlignmentFlag"),
 ]:
     setattr(QtC, _nome, _pegar(Qt, _esc + "." + _nome, _nome))
@@ -41,6 +43,15 @@ TEXT_AA = _pegar(_QPainter, "RenderHint.TextAntialiasing", "TextAntialiasing")
 VM = _NS()
 for _nome in ("ICON_BOX", "ICON_CIRCLE", "ICON_CROSS", "ICON_TRIANGLE", "ICON_X"):
     setattr(VM, _nome, _pegar(QgsVertexMarker, "IconType." + _nome, _nome))
+
+try:
+    VM.ICON_RHOMBUS = _pegar(QgsVertexMarker, "IconType.ICON_RHOMBUS", "ICON_RHOMBUS")
+except AttributeError:   # QGIS antigo
+    VM.ICON_RHOMBUS = VM.ICON_CROSS
+
+from qgis.PyQt.QtCore import QEvent as _QEvent  # noqa: E402
+EV_TECLA = _pegar(_QEvent, "Type.KeyPress", "KeyPress")
+EV_MOVER = _pegar(_QEvent, "Type.MouseMove", "MouseMove")
 
 RB_CIRCULO = _pegar(QgsRubberBand, "IconType.ICON_CIRCLE", "ICON_CIRCLE")
 RB_CAIXA = _pegar(QgsRubberBand, "IconType.ICON_FULL_BOX", "ICON_FULL_BOX")
