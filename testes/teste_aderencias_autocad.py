@@ -160,6 +160,29 @@ assert rot != 'Vértice' and not ader.ligada('perpendicular') and ader.ligada('g
 QApplication.sendEvent(canvas, QKeyEvent(QEvent.KeyPress, Qt.Key_F3, Qt.NoModifier))
 assert ader.geral, 'F3 dentro da ferramenta liga de novo'
 
+# 6b) F3 do QGIS ("Selecionar por valor"): dentro da ferramenta fica com as aderências, fora dela é do QGIS
+from qgis.PyQt.QtTest import QTest
+sel_valor = QAction('Selecionar feições por valor', janela)
+sel_valor.setShortcut('F3')
+janela.addAction(sel_valor)
+abriu = []
+sel_valor.triggered.connect(lambda *_: abriu.append(1))
+janela.activateWindow()
+canvas.setFocus()
+app.processEvents()
+QTest.keyClick(canvas, Qt.Key_F3)
+print('6b) F3 com a ferramenta ativa: aderências %s, Selecionar por valor %s'
+      % ('ligadas' if ader.geral else 'desligadas', 'abriu' if abriu else 'não abriu'))
+assert not ader.geral and not abriu
+QTest.keyClick(canvas, Qt.Key_F3)
+assert ader.geral and not abriu
+canvas.unsetMapTool(desenhar)
+QTest.keyClick(canvas, Qt.Key_F3)
+print('    F3 sem a ferramenta: Selecionar por valor %s' % ('abriu' if abriu else 'não abriu'))
+assert abriu and ader.geral
+canvas.setMapTool(desenhar)
+janela.removeAction(sel_valor)
+
 # 7) janela: desmarcar Perpendicular vale na hora e fica salvo
 ader.abrir()
 ader.dlg.caixas['perpendicular'].setChecked(False)
@@ -201,7 +224,7 @@ plug = ferramentas_solo.classFactory(iface)
 plug.initGui()
 acao = [a for a in plug.toolbar.actions() if a.objectName() == 'mFerramentasSoloAderencias'][0]
 botao = plug.toolbar.widgetForAction(acao)
-assert acao.isCheckable() and botao.menu() is not None and acao.shortcut().toString() == 'F3'
+assert acao.isCheckable() and botao.menu() is not None and acao.shortcut().toString() == ''   # F3 é do QGIS
 assert all(f.ader is plug.aderencias for f in plug.ferramentas)
 nomes = [a.objectName() for a in plug.toolbar.actions()]
 assert nomes.index('mFerramentasSoloAderencias') == nomes.index('mFerramentasSoloMeioLado') + 1

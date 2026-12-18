@@ -51,6 +51,7 @@ except AttributeError:   # QGIS antigo
 
 from qgis.PyQt.QtCore import QEvent as _QEvent  # noqa: E402
 EV_TECLA = _pegar(_QEvent, "Type.KeyPress", "KeyPress")
+EV_ATALHO = _pegar(_QEvent, "Type.ShortcutOverride", "ShortcutOverride")
 EV_MOVER = _pegar(_QEvent, "Type.MouseMove", "MouseMove")
 
 RB_CIRCULO = _pegar(QgsRubberBand, "IconType.ICON_CIRCLE", "ICON_CIRCLE")

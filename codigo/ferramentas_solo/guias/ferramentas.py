@@ -13,7 +13,7 @@ from qgis.core import (
 from qgis.gui import QgsAttributeEditorContext, QgsMapMouseEvent, QgsMapTool, QgsRubberBand, QgsVertexMarker
 
 from .aderencias import Aderencias
-from .compat import (EV_MOVER, EV_TECLA, FORM_PADRAO, FORM_SUPRIMIR, LINHA, MODO_ADICIONAR, NIVEL_AVISO,
+from .compat import (EV_ATALHO, EV_MOVER, EV_TECLA, FORM_PADRAO, FORM_SUPRIMIR, LINHA, MODO_ADICIONAR, NIVEL_AVISO,
                      NIVEL_INFO, POLIGONO, PONTO, RB_CAIXA, RB_CIRCULO, VM, QtC, pos_evento)
 from .guias import (dist_ponto_segmento, guias_angulares, intersecao, intersecao_segmento,
                     intersecao_segmentos, nova_guia, pe_perpendicular)
@@ -271,9 +271,13 @@ class _BaseGuias(QgsMapTool):
 
     def eventFilter(self, obj, ev):
         try:
-            if (ev.type() == EV_TECLA and ev.key() == QtC.Key_Tab and
-                    not ev.modifiers() & (QtC.ControlModifier | QtC.AltModifier)):
+            if ev.type() == EV_TECLA and ev.key() == QtC.Key_Tab and \
+                    not ev.modifiers() & (QtC.ControlModifier | QtC.AltModifier):
                 self._tab_proximo()
+                return True
+            # F3 é "Selecionar por valor" no QGIS: dentro da ferramenta ele fica com as aderências
+            if ev.type() == EV_ATALHO and ev.key() == QtC.Key_F3 and not ev.modifiers():
+                ev.accept()
                 return True
         except Exception:
             pass

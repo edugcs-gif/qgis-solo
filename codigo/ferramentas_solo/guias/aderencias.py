@@ -2,8 +2,9 @@
 """Aderências estilo AutoCAD (OSNAP) das ferramentas de mover/criar vértice e desenhar.
 
 Cada aderência liga/desliga numa janela (como o "Drafting Settings" do AutoCAD) e fica salva.
-O botão da barra liga/desliga todas de uma vez (F3); a seta ao lado abre a janela.
-Dentro das ferramentas: F3 liga/desliga, Tab alterna entre os pontos sob o cursor, SHIFT deixa livre.
+O botão da barra liga/desliga todas de uma vez; a seta ao lado abre a janela.
+Dentro das ferramentas: F3 liga/desliga (fora delas o F3 continua sendo o "Selecionar por valor" do
+QGIS), Tab alterna entre os pontos sob o cursor, SHIFT deixa livre.
 Extensão e Paralelo: pare o mouse ~meio segundo sobre um lado para "pegá-lo"; pare de novo para soltar.
 """
 import os
@@ -107,7 +108,7 @@ class Aderencias:
 
     def _mudou(self):
         if self.acao is not None:
-            self.acao.setToolTip("%s: %s\nClique (ou F3) liga/desliga todas · seta: configurar\n"
+            self.acao.setToolTip("%s: %s\nClique liga/desliga todas (F3 dentro das ferramentas) · seta: configurar\n"
                                  "Tab alterna entre os pontos sob o cursor · SHIFT deixa livre"
                                  % (TITULO, "Ligadas" if self.geral else "Desligadas"))
         if self.dlg is not None:
@@ -124,7 +125,6 @@ class Aderencias:
         self.acao.setObjectName("mFerramentasSoloAderencias")
         self.acao.setCheckable(True)
         self.acao.setChecked(self.geral)
-        self.acao.setShortcut("F3")
         self.acao.toggled.connect(self._ao_alternar)
         self.menu = QMenu(TITULO, parent)
         self.menu.addAction("Configurar aderências...").triggered.connect(self.abrir)
