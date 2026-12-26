@@ -12,6 +12,7 @@ Depois limpa os vértices novos e colineares criados no ponto em que o filete
 estava colado, preservando todos os vértices da geometria original.
 """
 import os
+import uuid
 
 from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtGui import QIcon, QKeySequence
@@ -289,6 +290,7 @@ class RemoverFiletes:
         tem_z = QgsWkbTypes.hasZ(layer.wkbType())
         tem_m = QgsWkbTypes.hasM(layer.wkbType())
         pks = set(layer.dataProvider().pkAttributeIndexes())
+        i_uuid = layer.fields().lookupField("uuid")
 
         def ajustar(g):
             if multi:
@@ -335,6 +337,8 @@ class RemoverFiletes:
                             attrs = f.attributes()
                             for i in pks:
                                 attrs[i] = None
+                            if i_uuid >= 0:      # o uuid identifica um lote só: a parte nova ganha o dela
+                                attrs[i_uuid] = str(uuid.uuid4())
                             nf.setAttributes(attrs)
                             nf.setGeometry(ajustar(QgsGeometry(p)))
                             layer.addFeature(nf)

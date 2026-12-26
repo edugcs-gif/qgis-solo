@@ -3,6 +3,7 @@
 Grava todas as camadas vetoriais do projeto num GeoPackage (com estilos e metadados) em
 <pasta do projeto>/Backup_camadas/<projeto>_<data>_<hora>.gpkg, em segundo plano.
 Não mexe nas camadas: edições não salvas ficam de fora do backup (e a ferramenta avisa quais).
+Vai a camada inteira, mesmo com filtro ligado.
 Grava camada por camada: se uma falhar, as outras ficam no backup e a ferramenta avisa qual ficou de fora."""
 import os
 from datetime import datetime
@@ -58,7 +59,7 @@ class Renomear(QgsVectorFileWriter.FieldValueConverter):
 
 def tipo_proprio(campo):
     # tipo do próprio QGIS (QMetaType.User em diante), ex.: coluna geometry de tabela aberta sem geometria
-    return campo.type() >= 1024
+    return getattr(campo.type(), "value", campo.type()) >= 1024     # no Qt6 o tipo não é número
 
 
 def texto(nome):
@@ -181,6 +182,8 @@ class BackupCamadas:
         # cópia de cada camada (sem as edições pendentes) para ler em segundo plano, como o Processamento faz;
         # os conversores ficam vivos em self.trabalhos enquanto grava (sem a referência o QGIS fecha)
         self.trabalhos = [(c.clone(), nome_unico(c.name(), vistos), conversor(c.fields())) for c in camadas]
+        for copia, _tabela, _conv in self.trabalhos:
+            copia.setSubsetString("")       # sem o filtro: com ele faltariam feições no backup
         self.originais = camadas
         contexto = projeto.transformContext()
 

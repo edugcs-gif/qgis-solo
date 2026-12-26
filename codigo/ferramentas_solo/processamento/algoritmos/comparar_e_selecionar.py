@@ -1,10 +1,10 @@
 from qgis.core import (
     QgsProcessingAlgorithm,
-    QgsProject,
     QgsProcessingParameterVectorLayer,
     QgsProcessingParameterField,
     QgsProcessingParameterBoolean,
-    QgsProcessing
+    QgsProcessing,
+    QgsVariantUtils
 )
 from qgis.utils import iface
 
@@ -80,6 +80,10 @@ class SelecaoDinamicCamadas(QgsProcessingAlgorithm):
             )
         )
 
+    @staticmethod
+    def _chave(valor):
+        return '' if QgsVariantUtils.isNull(valor) else str(valor).strip()
+
     def processAlgorithm(self, parameters, context, feedback):
         camada_origem = self.parameterAsVectorLayer(parameters, self.CAMADA_ORIGEM, context)
         campo_origem = parameters[self.CAMPO_ORIGEM]
@@ -89,18 +93,13 @@ class SelecaoDinamicCamadas(QgsProcessingAlgorithm):
         
         apenas_correspondentes = self.parameterAsBoolean(parameters, self.APENAS_CORRESPONDENTES, context)
 
-        # 1. Mapeia todos os valores existentes na camada de destino
-        valores_destino = set()
-        for feicao in camada_destino.getFeatures():
-            val = feicao[campo_destino]
-            if val is not None:
-                valores_destino.add(str(val).strip())
+        # 1. Mapeia todos os valores existentes na camada de destino (chave vazia não corresponde a nada)
+        valores_destino = {self._chave(feicao[campo_destino]) for feicao in camada_destino.getFeatures()} - {''}
 
         # 2. Varre a camada de origem aplicando a lógica escolhida
         ids_para_selecionar = []
         for feicao in camada_origem.getFeatures():
-            valor_origem = feicao[campo_origem]
-            valor_busca = str(valor_origem).strip() if valor_origem is not None else ""
+            valor_busca = self._chave(feicao[campo_origem])
             
             if apenas_correspondentes:
                 if valor_busca in valores_destino:

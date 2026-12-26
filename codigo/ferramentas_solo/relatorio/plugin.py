@@ -15,6 +15,7 @@ from qgis.core import (
     QgsSpatialIndex, QgsVectorLayer, QgsWkbTypes,
 )
 
+from ..backup.plugin import nome_unico
 from .core import SEM_USUARIO, SEM_VALOR, agregar, parse_texto_data, por_setor
 from . import exportar
 
@@ -35,7 +36,7 @@ def para_data(v):
     if isinstance(v, QDateTime):
         if not v.isValid():
             return None
-        if v.timeSpec() == Qt.UTC:
+        if v.timeSpec() == Qt.TimeSpec.UTC:
             v = v.toLocalTime()
         return v.date().toPyDate()
     if isinstance(v, QDate):
@@ -239,7 +240,7 @@ class DialogoRelatorio(QDialog):
 
     def _tabela(self):
         t = QTableWidget()
-        t.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        t.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         t.setSortingEnabled(False)
         t.setAlternatingRowColors(True)
         return t
@@ -256,10 +257,10 @@ class DialogoRelatorio(QDialog):
             if lyr.geometryType() == POLIGONO:
                 poligonos.append(lyr)
             it = QListWidgetItem(lyr.name())
-            it.setData(Qt.UserRole, lyr.id())
-            it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
+            it.setData(Qt.ItemDataRole.UserRole, lyr.id())
+            it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             marcar = lyr.id() in marcadas if marcadas else (ativa is not None and lyr.id() == ativa.id())
-            it.setCheckState(Qt.Checked if marcar else Qt.Unchecked)
+            it.setCheckState(Qt.CheckState.Checked if marcar else Qt.CheckState.Unchecked)
             self.lista.addItem(it)
         self.lista.sortItems()
         self.lista.blockSignals(False)
@@ -298,8 +299,8 @@ class DialogoRelatorio(QDialog):
         out = []
         for i in range(self.lista.count()):
             it = self.lista.item(i)
-            if it.checkState() == Qt.Checked:
-                lyr = QgsProject.instance().mapLayer(it.data(Qt.UserRole))
+            if it.checkState() == Qt.CheckState.Checked:
+                lyr = QgsProject.instance().mapLayer(it.data(Qt.ItemDataRole.UserRole))
                 if lyr:
                     out.append(lyr)
         return out
@@ -377,7 +378,7 @@ class DialogoRelatorio(QDialog):
         if lyr_setores is not None:
             self.s.setValue(CHAVE + "campo_setor", c_setor)
 
-        QApplication.setOverrideCursor(Qt.WaitCursor)
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             registros = []
             fora = 0
@@ -386,6 +387,8 @@ class DialogoRelatorio(QDialog):
             setores = Setores(lyr_setores, c_setor) if lyr_setores is not None else None
             pares = []          # (setores em que a feição cai, valor) das feições contadas
             em_varios = 0
+            vistos = set()      # duas camadas "Lotes" viram "Lotes" e "Lotes_2", cada uma com a sua contagem
+            nome_camada = {l.id(): nome_unico(l.name(), vistos) for l in camadas}
             for lyr in camadas:
                 req = QgsFeatureRequest()
                 xform = None
@@ -416,13 +419,13 @@ class DialogoRelatorio(QDialog):
                             sem_valor += 1
                             continue
                     user = para_usuario(ft.attribute(i_u))
-                    reg = (lyr.name(), user, d)
+                    reg = (nome_camada[lyr.id()], user, d)
                     registros.append(reg if rep is None else reg + (valor,))
                     if setores is not None:
                         nomes = setores(ft.geometry(), xform)
                         em_varios += len(nomes) > 1
                         pares.append((nomes, valor, (user or "").strip() or SEM_USUARIO))   # usuário como no agregar
-            self.res = agregar(registros, modo, [l.name() for l in camadas], ordem)
+            self.res = agregar(registros, modo, list(nome_camada.values()), ordem)
             if setores is not None:
                 # o percentual é do primeiro valor do mapa de valores (sem mapa, não há percentual)
                 self.res["setor"] = por_setor([(s, v) for s, v, _u in pares], self.res.get("valores") or [],
@@ -472,11 +475,11 @@ class DialogoRelatorio(QDialog):
                 txt = ("%.1f" % v).replace(".", ",") if isinstance(v, float) else str(v)
                 it = QTableWidgetItem(txt)
                 if j > 0 and isinstance(v, (int, float)):
-                    it.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                    it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
                 if i == len(linhas) - 1:
                     it.setFont(fonte_neg)
                 tabela.setItem(i, j, it)
-        tabela.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
+        tabela.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
 
     def _preencher(self):
         r = self.res
@@ -507,6 +510,17 @@ class DialogoRelatorio(QDialog):
         QApplication.clipboard().setText("\n".join(linhas))
         self.iface.messageBar().pushInfo("Relatório", "Tabela copiada — cole no Excel.")
 
+    def _exportar_csv(self, caminho):
+        """Devolve os arquivos gravados; vazio se a pessoa não quis substituir os que já existem."""
+        # a janela de salvar só perguntou do nome digitado, não de r_resumo.csv, r_periodo.csv...
+        existem = [a for a in exportar.arquivos_csv(caminho, self.res) if os.path.exists(a)]
+        if existem and QMessageBox.question(
+                self, "Relatório", "Estes arquivos já existem:\n%s\n\nSubstituir?" % "\n".join(existem),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+            return []
+        return exportar.exportar_csv(caminho, self.res, self.info)
+
     def exportar(self):
         if not self.res:
             return
@@ -520,18 +534,20 @@ class DialogoRelatorio(QDialog):
         self.s.setValue(CHAVE + "pasta", os.path.dirname(caminho))
         try:
             if caminho.lower().endswith(".csv") or filtro.startswith("CSV"):
-                arqs = exportar.exportar_csv(caminho, self.res, self.info)
+                arqs = self._exportar_csv(caminho)
             else:
                 if not caminho.lower().endswith(".xlsx"):
                     caminho += ".xlsx"
                 try:
                     arqs = exportar.exportar_xlsx(caminho, self.res, self.info)
                 except ImportError:
-                    arqs = exportar.exportar_csv(caminho, self.res, self.info)
                     QMessageBox.information(self, "Relatório",
-                                            "openpyxl não encontrado no QGIS — exportado em CSV.")
+                                            "openpyxl não encontrado no QGIS — vai exportar em CSV.")
+                    arqs = self._exportar_csv(caminho)
         except PermissionError:
             QMessageBox.critical(self, "Relatório", "Sem permissão para gravar. O arquivo está aberto no Excel?")
+            return
+        if not arqs:
             return
         self.iface.messageBar().pushSuccess("Relatório", "Exportado: " + " | ".join(arqs))
         try:

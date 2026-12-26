@@ -100,7 +100,7 @@ def exportar_selecao(iface):
 
     # Criação e abertura do arquivo físico
     dxf_file = QFile(OUTPUT_FILE)
-    if not dxf_file.open(QIODevice.WriteOnly | QIODevice.Truncate):
+    if not dxf_file.open(QIODevice.OpenModeFlag.WriteOnly | QIODevice.OpenModeFlag.Truncate):
         iface.messageBar().pushMessage(
             "Exportador DXF",
             "Não foi possível abrir o arquivo para gravação.",
@@ -113,8 +113,7 @@ def exportar_selecao(iface):
     result = dxf_export.writeToFile(dxf_file, "UTF-8")
     dxf_file.close()
 
-    # O retorno 0 (QgsDxfExport.ExportResult.Success) indica sucesso no exportador nativo
-    if result == 0:
+    if result == QgsDxfExport.ExportResult.Success:     # no QGIS 4 o retorno não é número: nunca é igual a 0
         iface.messageBar().pushMessage(
             "Exportador DXF",
             f"{selected_count} elemento(s) exportado(s) com sucesso como Polylines Fechadas para {OUTPUT_FILE}",

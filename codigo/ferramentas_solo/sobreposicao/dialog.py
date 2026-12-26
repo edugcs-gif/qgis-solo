@@ -84,7 +84,7 @@ class DialogoSobreposicao(QDialog):
             gb = QGroupBox(titulo)
             v = QVBoxLayout(gb)
             f = QFormLayout()
-            f.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+            f.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
             v.addLayout(f)
             lay.addWidget(gb)
             return v, f
@@ -324,7 +324,7 @@ class DialogoSobreposicao(QDialog):
         total = len(ids_avaliar) if ids_avaliar is not None else alvo.featureCount()
         prog = QProgressDialog("Calculando sobreposição...", "Cancelar", 0, 100, self)
         prog.setWindowTitle("Seleção por sobreposição")
-        prog.setWindowModality(Qt.WindowModal)
+        prog.setWindowModality(Qt.WindowModality.WindowModal)
         prog.setMinimumDuration(400)
         prog.setValue(0)
 

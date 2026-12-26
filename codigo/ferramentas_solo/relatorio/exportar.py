@@ -168,13 +168,18 @@ def exportar_xlsx(caminho, res, info):
     return [caminho]
 
 
-def exportar_csv(caminho, res, info):
+def arquivos_csv(caminho, res):
+    """Nomes que o CSV vai gravar: um por tabela (r.csv -> r_resumo.csv, r_periodo.csv...)."""
     base, _ = os.path.splitext(caminho)
     sufixos = {"Resumo por usuário": "_resumo", "Por período": "_periodo",
                "Por valor": "_valor", "Valor por período": "_valor_periodo", "Por setor": "_setor",
                "Usuário por setor": "_usuario_setor"}
-    arqs = [(base + sufixos[nome] + ".csv", cab, linhas) for nome, _t, cab, linhas in tabelas(res)]
-    for arq, cab, linhas in arqs:
+    return [base + sufixos[nome] + ".csv" for nome, _t, _cab, _linhas in tabelas(res)]
+
+
+def exportar_csv(caminho, res, info):
+    arqs = arquivos_csv(caminho, res)
+    for arq, (_nome, _t, cab, linhas) in zip(arqs, tabelas(res)):
         with open(arq, "w", newline="", encoding="utf-8-sig") as f:
             w = csv.writer(f, delimiter=";")
             for txt in info:
@@ -183,4 +188,4 @@ def exportar_csv(caminho, res, info):
             w.writerow(cab)
             for lin in linhas:
                 w.writerow([str(v).replace(".", ",") if isinstance(v, float) else v for v in lin])
-    return [a[0] for a in arqs]
+    return arqs

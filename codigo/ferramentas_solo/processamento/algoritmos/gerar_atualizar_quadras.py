@@ -85,7 +85,8 @@ class GerarAtualizarQuadras(QgsProcessingAlgorithm):
             "quando o quarteirão tem um único número de quadra.\n"
             "• Campo extra (opcional): quando já existir setor, use setor + quadra.\n"
             "• Na camada existente, cada polígono gerado atualiza a quadra de mesmo número que "
-            "mais se sobrepõe a ele; sem sobreposição, é criada uma quadra nova.\n"
+            "mais se sobrepõe a ele; sem sobreposição, é criada uma quadra nova (ou preenchida a quadra "
+            "de mesmo número que ainda não tem desenho).\n"
             "• As alterações ficam no modo de edição (dá para desfazer), a menos que "
             "'Salvar automaticamente' esteja marcado."
         )
@@ -247,6 +248,9 @@ class GerarAtualizarQuadras(QgsProcessingAlgorithm):
         lotes_src = self.parameterAsSource(parameters, self.LOTES, context)
         if lotes_src is None:
             raise QgsProcessingException("Camada de lotes inválida.")
+        if lotes_src.sourceCrs().isGeographic():
+            raise QgsProcessingException(
+                "A camada de lotes está em SRC geográfico (graus). Use um SRC projetado (ex.: UTM).")
 
         if quadras is not None:
             if not campo_quadra:
@@ -405,8 +409,9 @@ class GerarAtualizarQuadras(QgsProcessingAlgorithm):
                 usados_f.add(fid)
             livres_k = [k for k in ks if k not in usados_k]
             livres_f = [fid for fid, _ in cands if fid not in usados_f]
-            # 1 gerado sem par + 1 existente sem par -> casa mesmo sem sobreposição
-            if len(livres_k) == 1 and len(livres_f) == 1:
+            sem_desenho = [fid for fid, qg in cands if qg is None or qg.isEmpty()]
+            # 1 gerado sem par + 1 existente sem par e sem desenho -> é ela; com desenho, é outra quadra
+            if len(livres_k) == 1 and len(livres_f) == 1 and livres_f == sem_desenho:
                 destino[livres_k[0]] = livres_f[0]
                 livres_f = []
             if livres_f:

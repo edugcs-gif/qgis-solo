@@ -235,6 +235,9 @@ class CalculadoraTestadasColinearesQGIS(QgsProcessingAlgorithm):
 
         if not lotes_layer or not vias_layer:
             raise QgsProcessingException('Camadas de entrada inválidas.')
+        if lotes_layer.crs().isGeographic():
+            raise QgsProcessingException(
+                'A camada de lotes está em SRC geográfico (graus). Use um SRC projetado (ex.: UTM).')
 
         campo_nome_via = self._encontrar_campo(vias_layer, self.CAMPO_NOME_VIA)
         if not campo_nome_via:

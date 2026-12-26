@@ -415,10 +415,7 @@ def importar_textos(caminho, feedback, destino=None):
                 break
             feedback.setProgress(int((i / total) * 100))
 
-            if entity.dxftype() == 'MTEXT':
-                texto_puro = entity.text.replace('\\P', ' ')
-            else:
-                texto_puro = entity.dxf.text
+            texto_puro = entity.plain_text().replace('\n', ' ')   # sem os códigos de fonte, altura, sublinhado...
 
             ponto_insercao = entity.dxf.insert
 
@@ -441,6 +438,14 @@ def importar_textos(caminho, feedback, destino=None):
         if text_entities is not None:
             del text_entities
         gc.collect()
+
+
+def pontos_da_polilinha(entity):
+    """Vértices da LWPOLYLINE/POLYLINE; lado em arco vira vários pontos, a até 1 cm da curva."""
+    if entity.dxftype() == 'POLYLINE' and not (entity.is_2d_polyline or entity.is_3d_polyline):
+        return []   # malha
+    from ezdxf.path import make_path   # só aqui: o ezdxf pode não estar instalado ao carregar o complemento
+    return [QgsPointXY(v.x, v.y) for v in make_path(entity).flattening(0.01)]
 
 
 # ---------------------------------------------------------------------------
@@ -487,14 +492,7 @@ def importar_linhas(caminho, feedback, destino=None):
                 if is_closed:
                     continue
 
-                if entity.dxftype() == 'LWPOLYLINE':
-                    for point in entity.vertices():
-                        pts.append(QgsPointXY(point[0], point[1]))
-                else:
-                    if getattr(entity, 'is_2d_polyline', False) or getattr(entity, 'is_3d_polyline', False):
-                        for v in entity.vertices:
-                            loc = v.dxf.location
-                            pts.append(QgsPointXY(loc.x, loc.y))
+                pts = pontos_da_polilinha(entity)
 
                 if len(pts) > 2 and pts[0] == pts[-1]:
                     continue
@@ -570,6 +568,7 @@ def importar_poligonos(caminho, feedback, destino=None):
             return "Nenhuma Polyline encontrada no arquivo."
 
         poligonos_por_layer = {}
+        invalidos = []
 
         for i, entity in enumerate(entities):
             if feedback.isCanceled():
@@ -577,16 +576,7 @@ def importar_poligonos(caminho, feedback, destino=None):
             feedback.setProgress(int((i / total) * 100))
 
             layer_cad = entity.dxf.layer
-            pts = []
-
-            if entity.dxftype() == 'LWPOLYLINE':
-                for point in entity.vertices():
-                    pts.append(QgsPointXY(point[0], point[1]))
-            elif entity.dxftype() == 'POLYLINE':
-                if getattr(entity, 'is_2d_polyline', False) or getattr(entity, 'is_3d_polyline', False):
-                    for v in entity.vertices:
-                        loc = v.dxf.location
-                        pts.append(QgsPointXY(loc.x, loc.y))
+            pts = pontos_da_polilinha(entity)
 
             if len(pts) < 3:
                 continue
@@ -609,9 +599,16 @@ def importar_poligonos(caminho, feedback, destino=None):
                 if layer_cad not in poligonos_por_layer:
                     poligonos_por_layer[layer_cad] = []
                 poligonos_por_layer[layer_cad].append((geom, entity.dxf.handle))
+            else:
+                invalidos.append(entity.dxf.handle)
+
+        aviso = ""
+        if invalidos:
+            aviso = (f" ATENÇÃO: {len(invalidos)} polígono(s) com lados que se cruzam ou sem área ficaram de fora "
+                     f"(Handle no CAD: {', '.join(invalidos[:20])}{'...' if len(invalidos) > 20 else ''}).")
 
         if not poligonos_por_layer:
-            return "Nenhum polígono (forma fechada) válido foi encontrado."
+            return "Nenhum polígono (forma fechada) válido foi encontrado." + aviso
 
         project = QgsProject.instance()
         crs = project.crs().authid()
@@ -639,7 +636,7 @@ def importar_poligonos(caminho, feedback, destino=None):
             camadas.append((vl, vl.name(), f"{nome_layer}_poligonos"))
 
         salvo = entregar(camadas, nome_grupo, caminho, destino, feedback)
-        return f"Sucesso! {len(poligonos_por_layer)} camadas diferentes foram importadas." + salvo
+        return f"Sucesso! {len(poligonos_por_layer)} camadas diferentes foram importadas." + aviso + salvo
 
     finally:
         if doc is not None:

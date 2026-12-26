@@ -11,8 +11,8 @@ O que ele faz:
    (se houver mais de uma versão do mesmo complemento, só a maior entra).
 
 Endereço base dos downloads (o que vai no QGIS):
-- dentro de um clone do GitHub: https://raw.githubusercontent.com/<dono>/<repo>/<ramo>/
-  (descoberto sozinho pelo .git da pasta);
+- dentro de um clone do GitHub: https://raw.githubusercontent.com/<dono>/<repo>/main/
+  (descoberto sozinho pelo .git da pasta; sempre o main, que é de onde o QGIS lê);
 - fora do git (ex.: pasta de rede): file://... da própria pasta.
 """
 import configparser
@@ -38,9 +38,9 @@ IGNORAR = {"__pycache__", ".git", ".idea", ".vscode"}
 
 
 def url_github(pasta):
-    """https://raw.githubusercontent.com/<dono>/<repo>/<ramo>/ se a pasta for um clone do GitHub."""
-    cfg, head = pasta / ".git" / "config", pasta / ".git" / "HEAD"
-    if not cfg.is_file() or not head.is_file():
+    """https://raw.githubusercontent.com/<dono>/<repo>/main/ se a pasta for um clone do GitHub."""
+    cfg = pasta / ".git" / "config"
+    if not cfg.is_file():
         return None
     m = re.search(r'\[remote "origin"\][^\[]*?url\s*=\s*(\S+)', cfg.read_text(encoding="utf-8"), re.S)
     if not m:
@@ -48,9 +48,7 @@ def url_github(pasta):
     m2 = re.search(r"github\.com[:/]([^/]+)/([^/\s]+?)(?:\.git)?/?$", m.group(1))
     if not m2:
         return None
-    ramo = re.search(r"refs/heads/(\S+)", head.read_text(encoding="utf-8"))
-    return "https://raw.githubusercontent.com/%s/%s/%s/" % (m2.group(1), m2.group(2),
-                                                          ramo.group(1) if ramo else "main")
+    return "https://raw.githubusercontent.com/%s/%s/main/" % (m2.group(1), m2.group(2))
 
 
 if len(sys.argv) > 2:

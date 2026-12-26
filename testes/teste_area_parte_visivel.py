@@ -59,7 +59,7 @@ comp.mode = 'area'
 
 
 def azuis():
-    img = QImage(canvas.width(), canvas.height(), QImage.Format_ARGB32)
+    img = QImage(canvas.width(), canvas.height(), QImage.Format.Format_ARGB32)
     img.fill(QColor(255, 255, 255))
     pintor = QPainter(img)
     comp._draw(pintor)

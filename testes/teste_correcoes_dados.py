@@ -94,11 +94,11 @@ for Classe in (FerramentaMoverVertice, FerramentaDesenhar):
     canvas.setMapTool(ferramenta)
     padrao = []                                     # teclas que o QGIS recebeu para aplicar o padrão
     canvas.keyPressed.connect(lambda e, p=padrao: p.append(e.key()))
-    for tecla in (Qt.Key_Delete, Qt.Key_Backspace, Qt.Key_Escape):
-        QApplication.sendEvent(canvas, QKeyEvent(QEvent.KeyPress, tecla, Qt.NoModifier))
+    for tecla in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace, Qt.Key.Key_Escape):
+        QApplication.sendEvent(canvas, QKeyEvent(QEvent.Type.KeyPress, tecla, Qt.KeyboardModifier.NoModifier))
     assert padrao == [], (Classe.__name__, padrao)
     x0 = canvas.extent().xMinimum()
-    QApplication.sendEvent(canvas, QKeyEvent(QEvent.KeyPress, Qt.Key_Left, Qt.NoModifier))
+    QApplication.sendEvent(canvas, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Left, Qt.KeyboardModifier.NoModifier))
     assert canvas.extent().xMinimum() != x0, Classe.__name__ + ': a seta tinha que mover o mapa'
     canvas.keyPressed.disconnect()
     canvas.unsetMapTool(ferramenta)

@@ -1,5 +1,5 @@
-import re
 from datetime import datetime, date, time
+from decimal import Decimal
 
 from qgis.PyQt.QtCore import QVariant, QDate, QTime, QDateTime, QMetaType
 from qgis.core import (
@@ -121,6 +121,8 @@ class TransferirValoresTabelasECamadas(QgsProcessingAlgorithm):
     def _limpar_chave(self, valor):
         if QgsVariantUtils.isNull(valor) or valor is None:
             return None
+        if isinstance(valor, float) and valor.is_integer():
+            valor = int(valor)   # 123.0 (campo decimal) e 123 são a mesma chave
         texto = str(valor).strip().lower()
         if texto in ['', 'null', 'none']:
             return None
@@ -156,8 +158,8 @@ class TransferirValoresTabelasECamadas(QgsProcessingAlgorithm):
                 if isinstance(valor, bool):
                     return 1 if valor else 0
                 val_str = str(valor).replace(',', '.').strip()
-                return int(float(val_str))
-            except (ValueError, TypeError):
+                return int(Decimal(val_str))   # float perde os últimos dígitos de número grande
+            except (ArithmeticError, ValueError):
                 return None
 
         # 3. DESTINO: NÚMERO DECIMAL (Double, Real)
@@ -209,6 +211,13 @@ class TransferirValoresTabelasECamadas(QgsProcessingAlgorithm):
 
         # Fallback genérico para outros tipos
         return valor
+
+    def _valor_para_campo(self, valor, campo_destino):
+        """Valor no tipo do campo; ValueError se não cabe (ex.: 'S/N' em campo de número, texto comprido)."""
+        novo = self._converter_valor(valor, campo_destino)
+        if novo is None and self._limpar_chave(valor) is not None:
+            raise ValueError(valor)
+        return campo_destino.convertCompatible(novo)
 
     def processAlgorithm(self, parameters, context, feedback):
         camada_destino = self.parameterAsVectorLayer(parameters, self.CAMADA_DESTINO, context)
@@ -264,6 +273,7 @@ class TransferirValoresTabelasECamadas(QgsProcessingAlgorithm):
 
         # --- STEP 1: Mapear os dados da origem ---
         mapa_origem = {}
+        repetidas = set()   # chaves com valores diferentes na origem: não dá para saber qual vale
         campos_origem = fonte_origem.fields()
         i_chave_origem = campos_origem.indexOf(chave_origem_nome)
         i_valor_origem = campos_origem.indexOf(valor_origem_nome) if valor_origem_nome else -1
@@ -273,12 +283,15 @@ class TransferirValoresTabelasECamadas(QgsProcessingAlgorithm):
             chave_limpa = self._limpar_chave(feat.attribute(i_chave_origem))
             if chave_limpa is not None:
                 val = feat.attribute(i_valor_origem) if i_valor_origem != -1 else True
+                if chave_limpa in mapa_origem and not self._igual(val, mapa_origem[chave_limpa]):
+                    repetidas.add(chave_limpa)
                 mapa_origem[chave_limpa] = val
 
         # --- STEP 2: Preparar índices e alterações ---
         ids_para_selecionar = []
         alteracoes_atributos = {}
         ja_iguais = 0
+        fora_repetidas, fora_nao_cabem = [], []
         i_chave_destino = camada_destino.fields().indexOf(chave_destino_nome)
 
         for feat in camada_destino.getFeatures(requisicao):
@@ -288,8 +301,15 @@ class TransferirValoresTabelasECamadas(QgsProcessingAlgorithm):
                 ids_para_selecionar.append(feat.id())
                 
                 if not apenas_selecao and idx_destino != -1:
+                    if chave_limpa_dest in repetidas:
+                        fora_repetidas.append(chave_limpa_dest)
+                        continue
                     valor_bruto = mapa_origem[chave_limpa_dest]
-                    novo_valor = self._converter_valor(valor_bruto, campo_destino_obj)
+                    try:
+                        novo_valor = self._valor_para_campo(valor_bruto, campo_destino_obj)
+                    except ValueError:
+                        fora_nao_cabem.append(str(valor_bruto))
+                        continue
                     antigo = feat.attribute(idx_destino)
                     if self._igual(novo_valor, antigo):
                         ja_iguais += 1   # já está com esse valor: não regrava (nem dispara os valores automáticos)
@@ -333,5 +353,10 @@ class TransferirValoresTabelasECamadas(QgsProcessingAlgorithm):
             feedback.pushInfo(f"Atributos atualizados na camada '{camada_destino.name()}': {len(alteracoes_atributos)}")
             if ja_iguais:
                 feedback.pushInfo(f"Já estavam com o mesmo valor (não regravados): {ja_iguais}")
+            for itens, motivo in ((fora_repetidas, "a chave se repete na origem com valores diferentes"),
+                                  (fora_nao_cabem, f"o valor não cabe no campo '{valor_destino_nome}'")):
+                if itens:
+                    feedback.pushWarning(f"Ficaram como estavam, porque {motivo}: {len(itens)} "
+                                         f"(ex.: {', '.join(sorted(set(itens))[:10])})")
 
         return {'REGISTROS_PROCESSADOS': len(ids_para_selecionar)}

@@ -76,8 +76,8 @@ def esperar(ms):
 
 def evento(pt):
     px = canvas.getCoordinateTransform().transform(pt)
-    return QgsMapMouseEvent(canvas, QEvent.MouseMove, QPoint(int(round(px.x())), int(round(px.y()))),
-                            Qt.NoButton, Qt.NoButton, Qt.NoModifier)
+    return QgsMapMouseEvent(canvas, QEvent.Type.MouseMove, QPoint(int(round(px.x())), int(round(px.y()))),
+                            Qt.MouseButton.NoButton, Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier)
 
 
 def resolver_desenho(pt):
@@ -143,7 +143,7 @@ assert len(desenhar.adquiridos) == 1
 # 5) Tab: perto do vértice (0,0) aparecem vértice e bordas; Tab (pelo teclado de verdade) passa para o próximo
 q, rot = resolver_desenho(P(0.3, 0.2))
 assert rot == 'Vértice' and perto(q, P(0, 0))
-QApplication.sendEvent(canvas, QKeyEvent(QEvent.KeyPress, Qt.Key_Tab, Qt.NoModifier))
+QApplication.sendEvent(canvas, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Tab, Qt.KeyboardModifier.NoModifier))
 p = desenhar.toMapCoordinates(desenhar._ult_pos)
 q2, rot2, _ = desenhar._resolver_desenho(p, desenhar._guias_todas())
 print('5) Tab:', rot, '->', rot2, '|', desenhar._tab_info)
@@ -157,7 +157,7 @@ ader.alternar_geral()
 q, rot = resolver_desenho(P(0.3, 0.2))
 print('6) F3 desligado:', repr(rot))
 assert rot != 'Vértice' and not ader.ligada('perpendicular') and ader.ligada('guias')
-QApplication.sendEvent(canvas, QKeyEvent(QEvent.KeyPress, Qt.Key_F3, Qt.NoModifier))
+QApplication.sendEvent(canvas, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_F3, Qt.KeyboardModifier.NoModifier))
 assert ader.geral, 'F3 dentro da ferramenta liga de novo'
 
 # 6b) F3 do QGIS ("Selecionar por valor"): dentro da ferramenta fica com as aderências, fora dela é do QGIS
@@ -170,14 +170,14 @@ sel_valor.triggered.connect(lambda *_: abriu.append(1))
 janela.activateWindow()
 canvas.setFocus()
 app.processEvents()
-QTest.keyClick(canvas, Qt.Key_F3)
+QTest.keyClick(canvas, Qt.Key.Key_F3)
 print('6b) F3 com a ferramenta ativa: aderências %s, Selecionar por valor %s'
       % ('ligadas' if ader.geral else 'desligadas', 'abriu' if abriu else 'não abriu'))
 assert not ader.geral and not abriu
-QTest.keyClick(canvas, Qt.Key_F3)
+QTest.keyClick(canvas, Qt.Key.Key_F3)
 assert ader.geral and not abriu
 canvas.unsetMapTool(desenhar)
-QTest.keyClick(canvas, Qt.Key_F3)
+QTest.keyClick(canvas, Qt.Key.Key_F3)
 print('    F3 sem a ferramenta: Selecionar por valor %s' % ('abriu' if abriu else 'não abriu'))
 assert abriu and ader.geral
 canvas.setMapTool(desenhar)
@@ -201,8 +201,8 @@ assert desenhar.adquiridos == [] and desenhar.rb_adq.numberOfVertices() == 0, 'E
 canvas.setMapTool(mover)
 mover.canvasMoveEvent(evento(P(25, 20)))
 press = evento(P(25, 20))
-mover.canvasPressEvent(QgsMapMouseEvent(canvas, QEvent.MouseButtonPress, press.pos(), Qt.LeftButton,
-                                        Qt.LeftButton, Qt.NoModifier))
+mover.canvasPressEvent(QgsMapMouseEvent(canvas, QEvent.Type.MouseButtonPress, press.pos(), Qt.MouseButton.LeftButton,
+                                        Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))
 assert mover.sel is not None and len(mover.sel['refs']) == 2
 mover.canvasMoveEvent(evento(P(18.3, 15.8)))
 p = mover.toMapCoordinates(mover._ult_pos)

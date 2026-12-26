@@ -13,7 +13,7 @@ from qgis.PyQt.QtWidgets import (
 from qgis.core import QgsExpression, QgsFeatureRequest, QgsProject
 
 from .comum import (AJUSTAR, DESMARCADO, ESTICAR, ITEM_ATIVO, ITEM_MARCAVEL, ITEM_SELECIONAVEL,
-                    LINHAS, MARCADO, MODAL_JANELA, NAO, SIM, camadas_vetoriais, contexto, nulo)
+                    LINHAS, MARCADO, MODAL_JANELA, NAO, SIM, camadas_vetoriais, contexto)
 
 
 class AtualizadorDialog(QDialog):
@@ -312,9 +312,11 @@ class AtualizadorDialog(QDialog):
                     if exp.hasEvalError():
                         errors.append(f"Feição {feature.id()}, campo {field_name}: {exp.evalErrorString()}")
                         continue
-                    if nulo(value):
-                        # Null é um resultado válido e será gravado se a expressão retornar NULL.
-                        pass
+                    try:     # um valor que não cabe no campo faria o banco recusar também os outros
+                        value = layer.fields()[idx].convertCompatible(value)
+                    except ValueError as err:
+                        errors.append(f"Feição {feature.id()}, campo {field_name}: {err}")
+                        continue
                     updates.append((idx, value))
                 feature_changed = False
                 for idx, value in updates:

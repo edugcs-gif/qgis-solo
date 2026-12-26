@@ -18,6 +18,8 @@ This program is free software; you can redistribute it and/or modify it under th
 the GNU General Public License v3.0 as published by the Free Software Foundation.
 """
 from qgis.core import (
+    QgsCoordinateTransform,
+    QgsCsException,
     QgsEditError,
     QgsFeatureRequest,
     QgsGeometry,
@@ -188,8 +190,8 @@ class AnexarFeicoesNaCamada(QgsProcessingAlgorithm):
             "Copia as feições de uma camada de origem para a camada de destino e, se quiser, "
             "atualiza as que já existem no destino.\n\n"
             "• Os campos com o mesmo nome nas duas camadas são copiados; campos que só existem na "
-            "origem ficam de fora. A geometria é convertida para o tipo do destino quando precisa "
-            "(simples → multi, polígono → linha etc.).\n"
+            "origem ficam de fora. A geometria é convertida para o SRC e para o tipo do destino quando "
+            "precisa (simples → multi, polígono → linha etc.).\n"
             "• Escolha um campo da origem e um do destino para comparar (ex.: uuid, inscrição) e o "
             "que fazer quando o valor já existe no destino:\n"
             "   0) anexar tudo, sem olhar duplicadas;\n"
@@ -360,6 +362,8 @@ class AnexarFeicoesNaCamada(QgsProcessingAlgorithm):
         total = 100.0 / source.featureCount() if source.featureCount() else 0
         dest_tipo = target.geometryType()
         dest_multi = QgsWkbTypes.isMultiType(target.wkbType())
+        # sem converter, um lote em graus iria parar em (-46, -23) numa camada UTM
+        para_destino = QgsCoordinateTransform(source.sourceCrs(), target.crs(), context.transformContext())
         atualizar_attrs = acao in (self.UPDATE_EXISTING_FEATURE, self.UPDATE_EXISTING_ATTRIBUTES)
         atualizar_geom = (acao in (self.UPDATE_EXISTING_FEATURE, self.UPDATE_EXISTING_GEOMETRY)
                           and origem_espacial and target.isSpatial())
@@ -393,9 +397,19 @@ class AnexarFeicoesNaCamada(QgsProcessingAlgorithm):
             geom = QgsGeometry()
             if (not atualizar or atualizar_geom) and origem_espacial and in_feature.hasGeometry() \
                     and target.isSpatial():
-                # converte a geometria para o tipo do destino (como o colar do QGIS)
+                # converte a geometria para o SRC e o tipo do destino (como o colar do QGIS)
                 geom = in_feature.geometry()
                 if not geom.isNull():
+                    try:
+                        geom.transform(para_destino)
+                        if not geom.isEmpty() and not geom.boundingBox().isFinite():
+                            # polígono todo fora dos limites do SRC vira infinito sem o QGIS dar erro
+                            raise QgsCsException("Coordenadas fora dos limites do SRC.")
+                    except QgsCsException as e:
+                        raise QgsProcessingException(
+                            "A feição %s da origem não pôde ser convertida de %s para %s. Confira se o SRC da "
+                            "camada de origem está certo. Nada foi gravado.\n%s"
+                            % (in_feature.id(), source.sourceCrs().authid(), target.crs().authid(), e)) from e
                     if dest_tipo != _desconhecida():
                         convertida = geom.convertToType(dest_tipo, dest_multi)
                         if convertida.isNull():
@@ -470,7 +484,9 @@ class AnexarFeicoesNaCamada(QgsProcessingAlgorithm):
         except QgsEditError as e:
             if target.isEditable():
                 target.rollBack()
-            feedback.reportError("\nERRO: nenhuma feição foi anexada/atualizada em '%s', por causa do erro:\n%s\n"
+            # o QGIS grava em etapas: as alterações podem ter entrado antes de o banco recusar as feições novas
+            feedback.reportError("\nERRO: a gravação em '%s' parou no meio e uma parte pode ter sido gravada. "
+                                 "Confira a camada antes de rodar de novo. O QGIS informou:\n%s\n"
                                  % (target.name(), repr(e)))
             return results
 

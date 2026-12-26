@@ -26,6 +26,11 @@ def chave_camada(camada):
     return hashlib.sha1(camada.source().encode("utf-8")).hexdigest()
 
 
+def _id(fid, wkt_descontada):
+    """Feicao ainda nao salva tem fid provisorio (negativo), que muda ao salvar: ela vai pela forma."""
+    return int(fid) if fid >= 0 else -int(hashlib.sha1(wkt_descontada.encode("utf-8")).hexdigest()[:15], 16)
+
+
 def _conectar():
     con = sqlite3.connect(_arquivo(), timeout=5)
     con.execute("""CREATE TABLE IF NOT EXISTS historico (
@@ -46,20 +51,21 @@ def salvar(chave, registros):
     try:
         agora = time.time()
         con.executemany("INSERT OR REPLACE INTO historico VALUES (?,?,?,?,?)",
-                        [(chave, int(f), o, d, agora) for f, o, d in registros])
+                        [(chave, _id(f, d), o, d, agora) for f, o, d in registros])
         con.commit()
     finally:
         con.close()
 
 
-def buscar(chave, fid):
-    """Devolve (wkt_original, wkt_descontada) ou None."""
+def buscar(chave, fid, wkt):
+    """Devolve (wkt_original, wkt_descontada) ou None. `wkt` e a forma atual: acha a que foi salva so depois."""
     if not os.path.exists(_arquivo()):
         return None
     con = _conectar()
     try:
         linha = con.execute("SELECT wkt_original, wkt_descontada FROM historico "
-                            "WHERE camada=? AND fid=?", (chave, int(fid))).fetchone()
+                            "WHERE camada=? AND fid IN (?,?) ORDER BY fid",
+                            (chave, int(fid), _id(-1, wkt))).fetchone()
         return linha
     finally:
         con.close()

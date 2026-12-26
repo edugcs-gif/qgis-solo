@@ -117,6 +117,19 @@ class PuxarCampoIntersecao(QgsProcessingAlgorithm):
         if source_field_index == -1:
             raise QgsProcessingException('Campo da camada maior não encontrado.')
 
+        # confere todas antes de gravar em qualquer uma: esta ferramenta grava direto, sem Ctrl+Z
+        for layer in dest_layers:
+            existe = layer.fields().indexFromName(target_field) != -1
+            if mode == 0 and existe:
+                raise QgsProcessingException(
+                    f'O campo "{target_field}" já existe na camada {layer.name()}. '
+                    'Para gravar por cima dele, escolha "Atualizar campo existente".'
+                )
+            if mode == 1 and not existe:
+                raise QgsProcessingException(
+                    f'O campo "{target_field}" não existe na camada {layer.name()}.'
+                )
+
         source_qfield = source_layer.fields()[source_field_index]
         source_crs = source_layer.crs()
 
@@ -149,7 +162,7 @@ class PuxarCampoIntersecao(QgsProcessingAlgorithm):
 
             field_index = layer.fields().indexFromName(target_field)
 
-            if mode == 0 and field_index == -1:
+            if field_index == -1:
 
                 new_field = QgsField(
                     target_field,
@@ -169,12 +182,6 @@ class PuxarCampoIntersecao(QgsProcessingAlgorithm):
                 layer.updateFields()
                 field_index = layer.fields().indexFromName(target_field)
 
-            elif mode == 1 and field_index == -1:
-
-                raise QgsProcessingException(
-                    f'O campo "{target_field}" não existe na camada {layer.name()}.'
-                )
-
             updates = {}
             total = layer.featureCount()
 
@@ -193,7 +200,7 @@ class PuxarCampoIntersecao(QgsProcessingAlgorithm):
                     geom.transform(transform)
 
                 valor_novo = None
-                maior_area = -1.0 
+                maior_medida = -1.0
 
                 candidate_ids = spatial_index.intersects(geom.boundingBox())
 
@@ -211,12 +218,15 @@ class PuxarCampoIntersecao(QgsProcessingAlgorithm):
                         if source_geom and source_geom.intersects(geom):
                             intersection_geom = source_geom.intersection(geom)
                             
-                            # Apenas calcula a área se o resultado for um polígono válido
                             if not intersection_geom.isEmpty():
-                                area_atual = intersection_geom.area()
+                                # 0 ponto, 1 linha, 2 polígono: entre polígonos vale a área; com linha, o comprimento
+                                menor, maior = sorted((int(source_geom.type()), int(geom.type())))
+                                medida = intersection_geom.area() if menor >= 2 else intersection_geom.length()
+                                # linha ou polígono que só encosta na divisa do polígono não está dentro dele
+                                so_encosta = medida == 0 and menor > 0 and maior == 2
 
-                                if area_atual > maior_area:
-                                    maior_area = area_atual
+                                if medida > maior_medida and not so_encosta:
+                                    maior_medida = medida
                                     valor_novo = source_feat[source_field]
                     except Exception as e:
                         # Ignora falhas de interseção causadas por geometria corrompida e pula para a próxima

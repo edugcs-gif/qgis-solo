@@ -42,11 +42,11 @@ class PreencherCampoDialog(QDialog):
 
         self.cbValor = QComboBox()
         self.cbValor.setEditable(True)
-        self.cbValor.setInsertPolicy(QComboBox.NoInsert)
+        self.cbValor.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
         comp = self.cbValor.completer()
-        comp.setCaseSensitivity(Qt.CaseInsensitive)
-        comp.setFilterMode(Qt.MatchContains)
-        comp.setCompletionMode(QCompleter.PopupCompletion)
+        comp.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        comp.setFilterMode(Qt.MatchFlag.MatchContains)
+        comp.setCompletionMode(QCompleter.CompletionMode.PopupCompletion)
 
         self.chkNulo = QCheckBox("Definir como NULL (limpar campo)")
         self.chkNulo.toggled.connect(lambda c: self.cbValor.setEnabled(not c))
@@ -55,8 +55,8 @@ class PreencherCampoDialog(QDialog):
         form.addRow("Campo:", self.cbCampo)
         form.addRow("Valor:", self.cbValor)
 
-        botoes = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        botoes.button(QDialogButtonBox.Ok).setText("Aplicar")
+        botoes = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        botoes.button(QDialogButtonBox.StandardButton.Ok).setText("Aplicar")
         botoes.accepted.connect(self.accept)
         botoes.rejected.connect(self.reject)
 
@@ -126,7 +126,7 @@ class PreencherCampoDialog(QDialog):
         if self.chkNulo.isChecked():
             return True, None
         texto = self.cbValor.currentText()
-        i = self.cbValor.findText(texto, Qt.MatchExactly)
+        i = self.cbValor.findText(texto, Qt.MatchFlag.MatchExactly)
         if i >= 0 and self.cbValor.itemData(i) is not None:
             return True, self.cbValor.itemData(i)
         return True, texto
@@ -184,7 +184,7 @@ class PreencherCampoPlugin:
             return
 
         dlg = PreencherCampoDialog(layer, self.iface.mainWindow())
-        if not dlg.exec_():
+        if not dlg.exec():
             return
 
         nome = dlg.cbCampo.currentField()
@@ -201,8 +201,8 @@ class PreencherCampoPlugin:
                 resp = QMessageBox.question(
                     self.iface.mainWindow(), "Preencher campo",
                     "Valor vazio. Deseja gravar NULL no campo?",
-                    QMessageBox.Yes | QMessageBox.No)
-                if resp != QMessageBox.Yes:
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+                if resp != QMessageBox.StandardButton.Yes:
                     return
                 valor = None
             else:

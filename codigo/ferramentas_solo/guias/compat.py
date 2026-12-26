@@ -55,7 +55,7 @@ EV_ATALHO = _pegar(_QEvent, "Type.ShortcutOverride", "ShortcutOverride")
 EV_MOVER = _pegar(_QEvent, "Type.MouseMove", "MouseMove")
 
 RB_CIRCULO = _pegar(QgsRubberBand, "IconType.ICON_CIRCLE", "ICON_CIRCLE")
-RB_CAIXA = _pegar(QgsRubberBand, "IconType.ICON_FULL_BOX", "ICON_FULL_BOX")
+RB_CAIXA = _pegar(QgsRubberBand, "IconType.BoxFilled", "IconType.ICON_FULL_BOX", "ICON_FULL_BOX")
 NIVEL_INFO = _pegar(Qgis, "MessageLevel.Info", "Info")
 NIVEL_AVISO = _pegar(Qgis, "MessageLevel.Warning", "Warning")
 PONTO = _pegar(Qgis, "GeometryType.Point") if hasattr(Qgis, "GeometryType") else QgsWkbTypes.PointGeometry

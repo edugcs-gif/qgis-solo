@@ -12,8 +12,8 @@ from qgis.core import (QgsApplication, QgsCoordinateTransform, QgsEditorWidgetSe
 app = QgsApplication([], True)
 app.initQgis()
 QCoreApplication.setOrganizationName('teste_ferramentas_solo')   # preferências do teste longe das do QGIS
-QSettings.setDefaultFormat(QSettings.IniFormat)
-QSettings.setPath(QSettings.IniFormat, QSettings.UserScope, tempfile.mkdtemp())
+QSettings.setDefaultFormat(QSettings.Format.IniFormat)
+QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, tempfile.mkdtemp())
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'codigo'))
 from ferramentas_solo.relatorio import exportar
 from ferramentas_solo.relatorio.plugin import DialogoRelatorio, Setores
@@ -69,7 +69,7 @@ class Iface:      # só o que a janela usa
 dlg = DialogoRelatorio(Iface())
 for i in range(dlg.lista.count()):
     it = dlg.lista.item(i)
-    it.setCheckState(Qt.Checked if it.text() in ('Geocodificacao', 'Lotes') else Qt.Unchecked)
+    it.setCheckState(Qt.CheckState.Checked if it.text() in ('Geocodificacao', 'Lotes') else Qt.CheckState.Unchecked)
 dlg.cb_user.setCurrentText('user'); dlg.cb_data.setCurrentText('created_at')
 dlg.cb_valor.setCurrentText('confirmado')
 dlg.chk_preenchido.setChecked(False)

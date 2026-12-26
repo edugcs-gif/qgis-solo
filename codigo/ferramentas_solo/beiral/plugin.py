@@ -139,7 +139,25 @@ def _achar_camada(nome, ignorar_id=None):
         camadas = [c for c in proj.mapLayers().values()
                    if _eh_poligono(c) and " ".join(c.name().split()).lower() == alvo]
     camadas = [c for c in camadas if c.id() != ignorar_id]
+    if len({c.source() for c in camadas}) > 1:
+        raise ErroBeiral("Ha %d camadas '%s' diferentes no projeto. Deixe so a certa (remova ou renomeie as outras)."
+                         % (len(camadas), nome))
     return camadas[0] if camadas else None
+
+
+def _original_no_historico(chave, fid, geom):
+    """Geometria de antes do desconto, se `geom` e a que o desconto gravou; senao None."""
+    # shortcut: o historico e so deste computador, nao reconhece desconto feito em outro; guardar no banco se precisar
+    try:
+        reg = historico.buscar(chave, fid, geom.asWkt(17))
+    except Exception:       # o historico e so uma ajuda, nunca impede nada
+        return None
+    if reg is None:
+        return None
+    g_desc = QgsGeometry.fromWkt(reg[1])
+    if g_desc.isEmpty() or abs(g_desc.area() - geom.area()) >= 1e-4 or g_desc.hausdorffDistance(geom) >= 0.001:
+        return None
+    return QgsGeometry.fromWkt(reg[0])
 
 
 def _reverse(transf, caixa):
@@ -241,6 +259,8 @@ class DescontoBeiralPlugin:
     def run(self):
         try:
             self._executar()
+        except ErroBeiral as e:
+            self._msg(str(e), NIVEL_CRITICO)
         except Exception as e:  # nunca deixa excecao solta no QGIS
             import traceback
             QMessageBox.critical(self.iface.mainWindow(), TITULO,
@@ -317,9 +337,13 @@ class DescontoBeiralPlugin:
         originais = {}      # fid -> geometria original (para o botao Restaurar)
         beirais = []        # (geometria, atributos) a adicionar
         erros, avisos = [], []
+        chave = historico.chave_camada(camada)
         for feat in camada.getSelectedFeatures():
             fid = feat.id()
             try:
+                if _original_no_historico(chave, fid, feat.geometry()) is not None:
+                    raise ErroBeiral("o beiral desta edificacao ja foi descontado "
+                                     "(para refazer, use antes o '%s')" % TITULO_RESTAURAR)
                 orig, nova, aviso = self._descontar_feicao(feat, camada, lotes, t_lotes)
                 partes = []
                 if beiral is not None:
@@ -383,7 +407,7 @@ class DescontoBeiralPlugin:
             raise
 
         try:
-            historico.salvar(historico.chave_camada(camada),
+            historico.salvar(chave,
                              [(fid, originais[fid].asWkt(17), g.asWkt(17))
                               for fid, g in novas.items()])
         except Exception as e:      # o historico e so uma ajuda, nunca impede o desconto
@@ -399,6 +423,8 @@ class DescontoBeiralPlugin:
     def restaurar(self):
         try:
             self._restaurar()
+        except ErroBeiral as e:
+            self._msg(str(e), NIVEL_CRITICO)
         except Exception as e:
             import traceback
             QMessageBox.critical(self.iface.mainWindow(), TITULO_RESTAURAR,
@@ -475,16 +501,8 @@ class DescontoBeiralPlugin:
                 # 2) geometria original: pelo historico (exato) ...
                 orig = None
                 for fid, g in atuais.items():
-                    try:
-                        reg = historico.buscar(chave, fid)
-                    except Exception:
-                        reg = None
-                    if reg is None:
-                        continue
-                    g_desc = QgsGeometry.fromWkt(reg[1])
-                    if (not g_desc.isEmpty() and abs(g_desc.area() - g.area()) < 1e-4
-                            and g_desc.hausdorffDistance(g) < 0.001):
-                        orig = QgsGeometry.fromWkt(reg[0])
+                    orig = _original_no_historico(chave, fid, g)
+                    if orig is not None:
                         break
 
                 base = min(atuais.values(), key=lambda x: x.area())   # a descontada e a menor
